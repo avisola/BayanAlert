@@ -5,80 +5,123 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.example.myapplication.core.AlertManager
+import com.example.myapplication.core.AlertPayload
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
 class MyFirebaseMessagingService : FirebaseMessagingService() {
 
-    // Called when a new FCM token is generated
-    override fun onNewToken(token: String) {
-        super.onNewToken(token)
-        // Send this token to your alert server
-        sendTokenToServer(token)
+    companion object {
+        const val TAG = "BayanAlert_FCM"
+        const val ACTION_ALERT_RECEIVED = "com.example.myapplication.ACTION_ALERT_RECEIVED"
     }
 
-    // Called when a message is received (only when app is in FOREGROUND)
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        Log.d(TAG, "New FCM Token generated: $token")
+        // Delegate token registration logic to AlertManager
+        AlertManager.getInstance(this).registerDeviceToken(token) { success, msg ->
+            Log.d(TAG, "Token registration result: $success ($msg)")
+        }
+    }
+
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
+        Log.d(TAG, "Incoming FCM message from: ${remoteMessage.from}")
 
-        // Check if message has a notification payload
-        remoteMessage.notification?.let { notification ->
-            showNotification(
-                title = notification.title ?: "Alert",
-                body  = notification.body  ?: "You have a new message"
+        // 1. Process data payload through AlertManager core logic
+        val alertData = if (remoteMessage.data.isNotEmpty()) {
+            remoteMessage.data
+        } else {
+            mapOf(
+                "title" to (remoteMessage.notification?.title ?: "Flood Alert"),
+                "message" to (remoteMessage.notification?.body ?: "Rising water level detected."),
+                "level" to "1.0",
+                "alert_level" to "LEVEL 2",
+                "alert_id" to System.currentTimeMillis().toString()
             )
         }
 
-        // Check if message has a data payload
-        if (remoteMessage.data.isNotEmpty()) {
-            val title   = remoteMessage.data["title"] ?: "Alert"
-            val message = remoteMessage.data["message"] ?: ""
-            showNotification(title, message)
+        val alert = AlertManager.getInstance(this).processIncomingData(alertData)
+
+        // 2. Broadcast to UI if active
+        val broadcastIntent = Intent(ACTION_ALERT_RECEIVED).apply {
+            putExtra("title", alert.title)
+            putExtra("message", alert.message)
+            putExtra("level", alert.waterLevelMeters.toString())
+            putExtra("alert_level", alert.floodLevel.code)
+            putExtra("alert_id", alert.alertId)
+            setPackage(packageName)
         }
+        sendBroadcast(broadcastIntent)
+
+        // 3. Show high-priority notification with sound & vibration
+        showNotification(alert)
     }
 
-    private fun showNotification(title: String, body: String) {
-        val channelId = "alert_channel"
+    private fun showNotification(alert: AlertPayload) {
+        val channelId = "bayanalert_high_priority_channel"
         val notificationManager =
             getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        // Create Notification Channel (required for Android 8.0+)
+        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        // Create Notification Channel for Android 8.0+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val audioAttributes = AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .build()
+
             val channel = NotificationChannel(
                 channelId,
-                "Sensor Alerts",
+                "BayanAlert Critical Flood Warnings",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notifications from the IoT alert server"
+                description = "High-priority flood alert warnings for residents"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
+                setSound(soundUri, audioAttributes)
             }
             notificationManager.createNotificationChannel(channel)
         }
 
-        // Intent to open MainActivity when notification is tapped
+        // Open MainActivity when tapped
         val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("title", alert.title)
+            putExtra("message", alert.message)
+            putExtra("level", alert.waterLevelMeters.toString())
+            putExtra("alert_level", alert.floodLevel.code)
+            putExtra("alert_id", alert.alertId)
         }
+
         val pendingIntent = PendingIntent.getActivity(
-            this, 0, intent,
-            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+            this,
+            alert.alertId.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.drawable.ic_notification) // your notification icon
-            .setContentTitle(title)
-            .setContentText(body)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(alert.title)
+            .setContentText(alert.message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.message))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSound(soundUri)
+            .setVibrate(longArrayOf(0, 500, 200, 500, 200, 500))
             .setContentIntent(pendingIntent)
             .build()
 
-        notificationManager.notify(System.currentTimeMillis().toInt(), notification)
-    }
-
-    private fun sendTokenToServer(token: String) {
-        // TODO: Send FCM token to your alert backend server via HTTP
-        // e.g., use Retrofit or OkHttp to POST the token
+        notificationManager.notify(alert.alertId.hashCode(), notification)
     }
 }
