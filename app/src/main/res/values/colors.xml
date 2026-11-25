@@ -2,4 +2,11 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="primary">#0288D1</color>
+    <color name="primary_dark">#01579B</color>
+    <color name="level_normal">#2E7D32</color>
+    <color name="level_advisory">#F57F17</color>
+    <color name="level_warning">#E65100</color>
+    <color name="level_critical">#C62828</color>
+    <color name="text_muted">#666666</color>
 </resources>
