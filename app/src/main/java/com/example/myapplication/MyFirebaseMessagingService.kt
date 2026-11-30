@@ -57,6 +57,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             putExtra("level", alert.waterLevelMeters.toString())
             putExtra("alert_level", alert.floodLevel.code)
             putExtra("alert_id", alert.alertId)
+            putExtra("node_id", alertData["node_id"])
             setPackage(packageName)
         }
         sendBroadcast(broadcastIntent)
@@ -100,6 +101,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             putExtra("level", alert.waterLevelMeters.toString())
             putExtra("alert_level", alert.floodLevel.code)
             putExtra("alert_id", alert.alertId)
+            putExtra("node_id", alertData["node_id"])
         }
 
         val pendingIntent = PendingIntent.getActivity(

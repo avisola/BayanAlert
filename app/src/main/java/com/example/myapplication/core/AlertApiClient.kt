@@ -128,6 +128,12 @@ class AlertApiClient(
                     registration.phoneNumber
                         ?.takeIf { it.isNotBlank() }
                         ?.let { put("phone_number", it) }
+                    registration.fullName
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { put("full_name", it) }
+                    registration.barangay
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { put("barangay", it) }
                 }
 
                 OutputStreamWriter(conn.outputStream).use { writer ->
@@ -198,6 +204,27 @@ class AlertApiClient(
                     )
                 }
 
+                val historyList = mutableListOf<AlertHistoryItem>()
+                val historyArr = json.optJSONArray("history")
+                if (historyArr != null) {
+                    for (i in (historyArr.length() - 1) downTo 0) {
+                        val item = historyArr.optJSONObject(i) ?: continue
+                        val hStatus = item.optString("status", "NORMAL")
+                        val hLevel = item.optDouble("level", 0.0)
+                        val hTs = item.optString("timestamp", "")
+                        val floodLvl = FloodLevel.fromCode(hStatus)
+                        historyList.add(
+                            AlertHistoryItem(
+                                floodLevel = floodLvl,
+                                waterLevelMeters = hLevel,
+                                summary = AlertManager.formatHistorySummary(floodLvl, hLevel),
+                                formattedTime = AlertManager.formatTimestampForDisplay(hTs),
+                                rawTimestamp = hTs
+                            )
+                        )
+                    }
+                }
+
                 val status = ServerStatus(
                     currentLevel       = json.optDouble("current_level", 0.0),
                     lastNodeId         = json.optString("last_node_id", "unknown"),
@@ -206,7 +233,8 @@ class AlertApiClient(
                     activeAlert        = activeAlert,
                     deviceCount        = json.optInt("device_count", 0),
                     smsFallbackCount   = json.optInt("sms_fallback_count", 0),
-                    mqttConnected      = json.optBoolean("mqtt_connected", false)
+                    mqttConnected      = json.optBoolean("mqtt_connected", false),
+                    history            = historyList
                 )
 
                 onComplete(status)

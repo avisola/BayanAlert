@@ -63,7 +63,20 @@ data class DeviceRegistration(
     val deviceId: String,
     val deviceModel: String,
     val phoneNumber: String? = null,          // e.g. "+639171234567"
+    val fullName: String? = null,
+    val barangay: String? = null,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+/**
+ * Historical alert entry shown in the Recent Alerts list.
+ */
+data class AlertHistoryItem(
+    val floodLevel: FloodLevel,
+    val waterLevelMeters: Double,
+    val summary: String,
+    val formattedTime: String,
+    val rawTimestamp: String = ""
 )
 
 // ---------------------------------------------------------------------------
@@ -98,5 +111,6 @@ data class ServerStatus(
     val activeAlert: ActiveAlertStatus?,
     val deviceCount: Int,
     val smsFallbackCount: Int,
-    val mqttConnected: Boolean
+    val mqttConnected: Boolean,
+    val history: List<AlertHistoryItem> = emptyList()
 )
