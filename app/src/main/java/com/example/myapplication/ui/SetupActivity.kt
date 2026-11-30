@@ -19,12 +19,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.myapplication.MainActivity
 import com.example.myapplication.R
 import com.example.myapplication.core.AlertManager
 import com.google.android.material.button.MaterialButton
-import com.google.firebase.messaging.FirebaseMessaging
 
 /**
  * First-time resident setup screen: collects Full Name, Barangay, Mobile Number,
@@ -56,6 +56,7 @@ class SetupActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContentView(R.layout.activity_setup)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
 
         isEditMode = intent.getBooleanExtra(EXTRA_EDIT_MODE, false)
 
@@ -213,9 +214,11 @@ class SetupActivity : AppCompatActivity() {
 
         alertManager.saveResidentProfile(fullName, barangay, mobile)
 
-        // Sync token & phone number immediately if available
-        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-            alertManager.registerDeviceToken(token, mobile) { _, _ -> }
+        // Sync token & phone number immediately if Firebase is initialized
+        alertManager.fetchFcmTokenIfAvailable { token ->
+            if (token != null) {
+                alertManager.registerDeviceToken(token, mobile) { _, _ -> }
+            }
         }
 
         if (isEditMode) {

@@ -12,7 +12,6 @@ import com.example.myapplication.R
 import com.example.myapplication.core.AlertManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButton
-import com.google.firebase.messaging.FirebaseMessaging
 
 /**
  * Clean modal bottom sheet for server URL configuration, token sync,
@@ -91,9 +90,8 @@ class ServerSettingsBottomSheet : BottomSheetDialogFragment() {
                 alertManager.setServerUrl(url)
                 listener?.onServerUrlUpdated()
             }
-            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    val token = task.result
+            alertManager.fetchFcmTokenIfAvailable { token ->
+                if (token != null) {
                     val phone = alertManager.getStoredPhoneNumber()
                     alertManager.registerDeviceToken(token, phone) { ok, msg ->
                         activity?.runOnUiThread {
@@ -105,7 +103,9 @@ class ServerSettingsBottomSheet : BottomSheetDialogFragment() {
                         }
                     }
                 } else {
-                    tvTokenStatus.text = "FCM token unavailable on this device"
+                    activity?.runOnUiThread {
+                        tvTokenStatus.text = "FCM disabled (add google-services.json to enable push)"
+                    }
                 }
             }
         }

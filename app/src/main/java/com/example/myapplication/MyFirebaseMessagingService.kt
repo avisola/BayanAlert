@@ -63,10 +63,10 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         sendBroadcast(broadcastIntent)
 
         // 3. Show high-priority notification with sound & vibration
-        showNotification(alert)
+        showNotification(alert, alertData["node_id"])
     }
 
-    private fun showNotification(alert: AlertPayload) {
+    private fun showNotification(alert: AlertPayload, nodeId: String?) {
         val channelId = "bayanalert_high_priority_channel"
         val notificationManager =
             getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -101,7 +101,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             putExtra("level", alert.waterLevelMeters.toString())
             putExtra("alert_level", alert.floodLevel.code)
             putExtra("alert_id", alert.alertId)
-            putExtra("node_id", alertData["node_id"])
+            putExtra("node_id", nodeId)
         }
 
         val pendingIntent = PendingIntent.getActivity(

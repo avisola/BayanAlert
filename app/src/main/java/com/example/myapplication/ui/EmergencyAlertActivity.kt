@@ -3,6 +3,7 @@ package com.example.myapplication.ui
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.myapplication.R
 import com.example.myapplication.core.AlertManager
@@ -37,6 +39,7 @@ class EmergencyAlertActivity : AppCompatActivity() {
         const val EXTRA_ALERT_LEVEL = "extra_alert_level"
         const val EXTRA_NODE_LABEL = "extra_node_label"
         const val EXTRA_RECEIVED_TIME = "extra_received_time"
+        const val EXTRA_IS_SIMULATED = "extra_is_simulated"
         const val EXTRA_ACK_RESULT = "extra_ack_result"
         private const val POLL_INTERVAL_MS = 2000L
     }
@@ -60,6 +63,7 @@ class EmergencyAlertActivity : AppCompatActivity() {
 
     private var currentAlertId: String = ""
     private var receivedTimeText: String = ""
+    private var isSimulated: Boolean = false
 
     private val alertListener: (AlertPayload) -> Unit = { payload ->
         mainHandler.post {
@@ -103,6 +107,7 @@ class EmergencyAlertActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContentView(R.layout.activity_emergency_alert)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
 
         val content = findViewById<LinearLayout>(R.id.emergencyContent)
         val padLeft = content.paddingLeft
@@ -129,7 +134,9 @@ class EmergencyAlertActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         alertManager.addAlertListener(alertListener)
-        mainHandler.post(pollRunnable)
+        if (!isSimulated) {
+            mainHandler.post(pollRunnable)
+        }
     }
 
     override fun onStop() {
@@ -161,6 +168,7 @@ class EmergencyAlertActivity : AppCompatActivity() {
     }
 
     private fun applyIntentData(intent: Intent) {
+        isSimulated = intent.getBooleanExtra(EXTRA_IS_SIMULATED, false)
         currentAlertId = intent.getStringExtra(EXTRA_ALERT_ID)
             ?: alertManager.getCurrentAlert()?.alertId
             ?: System.currentTimeMillis().toString()
@@ -185,8 +193,12 @@ class EmergencyAlertActivity : AppCompatActivity() {
     private fun renderAlert(waterLevelMeters: Double, floodLevel: FloodLevel) {
         val bgColor = Color.parseColor(floodLevel.hexColor)
         rootLayout.setBackgroundColor(bgColor)
-        window.statusBarColor = bgColor
-        window.navigationBarColor = bgColor
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = bgColor
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = bgColor
+        }
 
         tvEmergencyLevelTitle.text = floodLevel.title
         tvEmergencyWaterLevel.text = String.format(Locale.US, "%.2f m", waterLevelMeters)

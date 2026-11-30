@@ -22,6 +22,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.myapplication.core.AlertHistoryItem
 import com.example.myapplication.core.AlertManager
@@ -33,7 +34,6 @@ import com.example.myapplication.ui.RecentAlertsRenderer
 import com.example.myapplication.ui.ServerSettingsBottomSheet
 import com.example.myapplication.ui.SetupActivity
 import com.google.android.material.button.MaterialButton
-import com.google.firebase.messaging.FirebaseMessaging
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -144,6 +144,7 @@ class MainActivity : AppCompatActivity(), ServerSettingsBottomSheet.Listener {
 
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
 
         applySystemBarInsets()
         initViews()
@@ -287,14 +288,11 @@ class MainActivity : AppCompatActivity(), ServerSettingsBottomSheet.Listener {
     // -----------------------------------------------------------------------
 
     private fun fetchFcmToken() {
-        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-            if (task.isSuccessful) {
-                val token = task.result
+        alertManager.fetchFcmTokenIfAvailable { token ->
+            if (token != null) {
                 Log.d(TAG, "FCM Token: $token")
                 val phone = alertManager.getStoredPhoneNumber()
                 alertManager.registerDeviceToken(token, phone) { _, _ -> }
-            } else {
-                Log.w(TAG, "FCM token unavailable", task.exception)
             }
         }
     }
@@ -408,7 +406,8 @@ class MainActivity : AppCompatActivity(), ServerSettingsBottomSheet.Listener {
     private fun launchEmergencyAlertScreen(
         alertId: String,
         waterLevel: Double,
-        alertLevelCode: String
+        alertLevelCode: String,
+        isSimulated: Boolean = false
     ) {
         val nowText = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
         val intent = Intent(this, EmergencyAlertActivity::class.java).apply {
@@ -417,6 +416,7 @@ class MainActivity : AppCompatActivity(), ServerSettingsBottomSheet.Listener {
             putExtra(EmergencyAlertActivity.EXTRA_ALERT_LEVEL, alertLevelCode)
             putExtra(EmergencyAlertActivity.EXTRA_NODE_LABEL, currentNodeLabel)
             putExtra(EmergencyAlertActivity.EXTRA_RECEIVED_TIME, nowText)
+            putExtra(EmergencyAlertActivity.EXTRA_IS_SIMULATED, isSimulated)
         }
         emergencyAlertLauncher.launch(intent)
     }
@@ -488,7 +488,12 @@ class MainActivity : AppCompatActivity(), ServerSettingsBottomSheet.Listener {
         refreshRecentAlerts(null)
         if (alert.floodLevel.isEmergency) {
             lastLaunchedEmergencyAlertId = simId
-            launchEmergencyAlertScreen(simId, alert.waterLevelMeters, alert.floodLevel.code)
+            launchEmergencyAlertScreen(
+                alertId = simId,
+                waterLevel = alert.waterLevelMeters,
+                alertLevelCode = alert.floodLevel.code,
+                isSimulated = true
+            )
         }
     }
 

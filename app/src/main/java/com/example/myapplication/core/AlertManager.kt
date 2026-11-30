@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -156,6 +158,33 @@ class AlertManager private constructor(context: Context) {
 
     fun saveToken(token: String) {
         prefs.edit().putString(KEY_FCM_TOKEN, token).apply()
+    }
+
+    /**
+     * Safely retrieves the FCM token only when Firebase is initialized
+     * (prevents IllegalStateException when google-services.json is absent).
+     */
+    fun fetchFcmTokenIfAvailable(onResult: (String?) -> Unit) {
+        try {
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                Log.i(TAG, "Firebase not initialized (missing google-services.json); skipping FCM token.")
+                onResult(null)
+                return
+            }
+            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    val token = task.result
+                    saveToken(token)
+                    onResult(token)
+                } else {
+                    Log.w(TAG, "Failed to retrieve FCM token", task.exception)
+                    onResult(null)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "FirebaseMessaging unavailable: ${e.message}")
+            onResult(null)
+        }
     }
 
     // -----------------------------------------------------------------------
