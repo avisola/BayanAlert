@@ -1,17 +1,3 @@
-#!/usr/bin/env python3
-"""
-BayanAlert - Ultrasonic Water Level Sensor Simulator
-Batangas State University - CS 312 Mobile Computing
-Developer: Gian Christian V. Vitug (Group Leader - Member 1)
-
-Responsibilities implemented:
-- MQTT Publisher (paho-mqtt) with QoS 1 and Last Will & Testament (LWT)
-- Wi-Fi Link simulation with configurable Packet Dropout & Noise settings
-- Ultrasonic anomaly spikes (surface reflection error simulation)
-- Scenarios: normal, rising, flash_flood, receding
-- Dual-mode: Publishes to MQTT broker; falls back to HTTP POST if broker unavailable
-"""
-
 import time
 import random
 import json
@@ -82,12 +68,18 @@ class SensorSimulator:
 
     def publish_http(self, payload_dict):
         import urllib.request
+        # Include the sensor API key so the server accepts the reading
+        # (matches BAYAN_SENSOR_API_KEY in config.py / environment)
+        SENSOR_API_KEY = "bayan-sensor-key-2026"
         try:
             data = json.dumps(payload_dict).encode("utf-8")
             req = urllib.request.Request(
                 self.http_url,
                 data=data,
-                headers={"Content-Type": "application/json"}
+                headers={
+                    "Content-Type": "application/json",
+                    "X-API-Key": SENSOR_API_KEY,
+                }
             )
             with urllib.request.urlopen(req, timeout=3) as resp:
                 return resp.status in (200, 201)
