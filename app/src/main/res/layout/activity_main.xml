@@ -53,6 +53,15 @@
                     android:text="Node: Pallocan West (Sensor Node 1)"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvServerConnStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Server: Connecting…"
+                    android:textColor="#90CAF9"
+                    android:textSize="11sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
@@ -144,6 +153,19 @@
                     android:textColor="#666666"
                     android:textSize="12sp" />
 
+                <!-- ACK countdown timer (driven from server polling) -->
+                <TextView
+                    android:id="@+id/tvAckCountdown"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text=""
+                    android:textColor="#C62828"
+                    android:textSize="18sp"
+                    android:textStyle="bold"
+                    android:textAlignment="center"
+                    android:visibility="gone" />
+
                 <Button
                     android:id="@+id/btnAcknowledge"
                     android:layout_width="match_parent"
@@ -203,6 +225,24 @@
                     android:hint="http://10.0.2.2:5000"
                     android:inputType="textUri"
                     android:text="http://10.0.2.2:5000"
+                    android:textSize="14sp" />
+
+                <!-- Phone number for SMS fallback -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Phone Number (for SMS fallback when internet is off)"
+                    android:textColor="#666666"
+                    android:textSize="11sp" />
+
+                <EditText
+                    android:id="@+id/etPhoneNumber"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:hint="+639171234567"
+                    android:inputType="phone"
                     android:textSize="14sp" />
 
                 <LinearLayout

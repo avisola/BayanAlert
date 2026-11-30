@@ -2,11 +2,13 @@ package com.example.myapplication.core
 
 import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 
 /**
  * Core business logic manager for BayanAlert resident client.
- * Handles alert state, latency evaluation, acknowledgement dispatch, and token management.
+ * Handles alert state, latency evaluation, acknowledgement dispatch,
+ * token management, phone-number registration, and status polling.
  */
 class AlertManager private constructor(context: Context) {
 
@@ -16,6 +18,8 @@ class AlertManager private constructor(context: Context) {
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_FCM_TOKEN = "fcm_token"
         private const val KEY_LAST_ALERT_ID = "last_alert_id"
+        private const val KEY_PHONE_NUMBER = "phone_number"
+        private const val KEY_DEVICE_ID = "device_id"
         private const val DEFAULT_SERVER_URL = "http://10.0.2.2:5000"
 
         @Volatile
@@ -39,6 +43,10 @@ class AlertManager private constructor(context: Context) {
         apiClient.setBaseUrl(getServerUrl())
     }
 
+    // -----------------------------------------------------------------------
+    // Server URL
+    // -----------------------------------------------------------------------
+
     fun getServerUrl(): String {
         return prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
     }
@@ -49,6 +57,40 @@ class AlertManager private constructor(context: Context) {
         apiClient.setBaseUrl(sanitized)
     }
 
+    // -----------------------------------------------------------------------
+    // Device ID  — unique per physical device (persisted on first run)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Returns a device-unique ID.
+     * Uses Android SSAID (Settings.Secure.ANDROID_ID) prefixed with manufacturer
+     * so the backend can distinguish multiple resident phones.
+     * Falls back to a random UUID if SSAID is unavailable.
+     */
+    @Suppress("HardwareIds")
+    fun getDeviceId(): String {
+        var id = prefs.getString(KEY_DEVICE_ID, null)
+        if (id == null) {
+            val ssaid = Settings.Secure.getString(
+                appContext.contentResolver,
+                Settings.Secure.ANDROID_ID
+            ) ?: java.util.UUID.randomUUID().toString().take(12)
+
+            val mfg = Build.MANUFACTURER.lowercase()
+                .replace(" ", "_")
+                .take(10)
+            id = "${mfg}_$ssaid"
+
+            prefs.edit().putString(KEY_DEVICE_ID, id).apply()
+            Log.i(TAG, "Generated device ID: $id")
+        }
+        return id
+    }
+
+    // -----------------------------------------------------------------------
+    // FCM token
+    // -----------------------------------------------------------------------
+
     fun getStoredToken(): String? {
         return prefs.getString(KEY_FCM_TOKEN, null)
     }
@@ -57,25 +99,39 @@ class AlertManager private constructor(context: Context) {
         prefs.edit().putString(KEY_FCM_TOKEN, token).apply()
     }
 
+    // -----------------------------------------------------------------------
+    // Phone number  (for SMS fallback)
+    // -----------------------------------------------------------------------
+
+    fun getStoredPhoneNumber(): String? {
+        return prefs.getString(KEY_PHONE_NUMBER, null)
+    }
+
+    fun savePhoneNumber(number: String) {
+        prefs.edit().putString(KEY_PHONE_NUMBER, number.trim()).apply()
+    }
+
+    // -----------------------------------------------------------------------
+    // Alert listeners
+    // -----------------------------------------------------------------------
+
     fun getCurrentAlert(): AlertPayload? = currentActiveAlert
 
-    /**
-     * Subscribes a listener for incoming alerts.
-     */
     fun addAlertListener(listener: (AlertPayload) -> Unit) {
         synchronized(alertListeners) {
             alertListeners.add(listener)
         }
     }
 
-    /**
-     * Unsubscribes a listener.
-     */
     fun removeAlertListener(listener: (AlertPayload) -> Unit) {
         synchronized(alertListeners) {
             alertListeners.remove(listener)
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Incoming alert processing
+    // -----------------------------------------------------------------------
 
     /**
      * Processes an incoming FCM data map into an AlertPayload.
@@ -85,7 +141,8 @@ class AlertManager private constructor(context: Context) {
         val alertId = data["alert_id"] ?: "alert_${System.currentTimeMillis()}"
         val waterLevel = data["level"]?.toDoubleOrNull() ?: 0.0
         val levelCode = data["alert_level"] ?: data["status"]
-        val floodLevel = if (levelCode != null) FloodLevel.fromCode(levelCode) else FloodLevel.fromWaterLevel(waterLevel)
+        val floodLevel = if (levelCode != null) FloodLevel.fromCode(levelCode)
+                         else FloodLevel.fromWaterLevel(waterLevel)
         val title = data["title"] ?: "BayanAlert: ${floodLevel.title}"
         val message = data["message"] ?: floodLevel.defaultAdvice
         val serverTimestamp = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
@@ -102,9 +159,8 @@ class AlertManager private constructor(context: Context) {
         currentActiveAlert = alert
         prefs.edit().putString(KEY_LAST_ALERT_ID, alertId).apply()
 
-        Log.i(TAG, "New alert processed: ${alert.floodLevel.code} (${alert.waterLevelMeters}m). Latency: ${alert.deliveryLatencyMs}ms")
+        Log.i(TAG, "Alert: ${alert.floodLevel.code} (${alert.waterLevelMeters}m) latency=${alert.deliveryLatencyMs}ms")
 
-        // Notify active UI listeners
         synchronized(alertListeners) {
             alertListeners.forEach { listener ->
                 try {
@@ -118,15 +174,18 @@ class AlertManager private constructor(context: Context) {
         return alert
     }
 
+    // -----------------------------------------------------------------------
+    // Acknowledgement
+    // -----------------------------------------------------------------------
+
     /**
-     * Dispatches acknowledgement to the server for an active alert.
-     * This stops the server's 15-second SMS fallback countdown timer.
+     * Dispatches ACK to the server. Stops the 15-second SMS countdown.
      */
     fun acknowledgeAlert(
         alertId: String = currentActiveAlert?.alertId ?: "manual_${System.currentTimeMillis()}",
         onResult: (AcknowledgementResult) -> Unit
     ) {
-        val deviceId = "resident_android_1"
+        val deviceId = getDeviceId()
         val payload = AcknowledgementPayload(
             alertId = alertId,
             deviceId = deviceId,
@@ -144,20 +203,42 @@ class AlertManager private constructor(context: Context) {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Token + phone registration
+    // -----------------------------------------------------------------------
+
     /**
-     * Registers current device token to alert service.
+     * Registers the FCM token and optional phone number to the backend.
+     * Uses the device-unique ID so each physical phone gets its own DB row.
      */
     fun registerDeviceToken(
         token: String,
+        phoneNumber: String? = getStoredPhoneNumber(),
         onResult: (Boolean, String) -> Unit
     ) {
         saveToken(token)
         val registration = DeviceRegistration(
             token = token,
-            deviceId = "resident_android_1",
-            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}"
+            deviceId = getDeviceId(),
+            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
+            phoneNumber = phoneNumber
         )
         apiClient.registerToken(registration, onResult)
+    }
+
+    // -----------------------------------------------------------------------
+    // Server polling
+    // -----------------------------------------------------------------------
+
+    /**
+     * Fetches the current server status.
+     * Used by the periodic polling timer in MainActivity to:
+     *   - Catch FCM pushes that failed delivery while the phone was offline
+     *   - Drive the live ACK countdown display
+     *   - Update the sensor node label
+     */
+    fun fetchServerStatus(onResult: (ServerStatus?) -> Unit) {
+        apiClient.fetchStatus(onResult)
     }
 
     fun pingServer(onResult: (Boolean, String) -> Unit) {
