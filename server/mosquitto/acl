@@ -1,0 +1,7 @@
+user bayan-sensor
+topic write bayanalert/node1/level
+topic write bayanalert/node1/status
+
+user bayan-server
+topic read bayanalert/node1/level
+topic read bayanalert/node1/status

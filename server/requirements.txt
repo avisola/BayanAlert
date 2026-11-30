@@ -1,14 +1,3 @@
-# BayanAlert Backend — Python Dependencies
-# Install with:  pip install -r requirements.txt
-
-# --- Core (always needed) ---
-# (http.server, sqlite3, threading, json, logging are stdlib — no install needed)
-
-# --- FCM Push Notifications ---
-firebase-admin>=6.5.0
-
-# --- MQTT Subscriber (Mosquitto) ---
-paho-mqtt>=1.6.1
-
-# --- Optional: load .env file for local development ---
-# python-dotenv>=1.0.0
+# Python 3.10+
+firebase-admin>=6.5,<8
+paho-mqtt>=2.1,<3

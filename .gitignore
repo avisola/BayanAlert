@@ -20,3 +20,13 @@ google-services.json
 # Keystore files
 *.keystore
 *.jks
+# Python backend runtime artifacts
+__pycache__/
+/server/*.db
+/server/*.db-*
+/server/serviceAccountKey.json
+/server/mosquitto/passwords
+/server/mosquitto/certs/
+/server/mosquitto/mosquitto.db*
+/server/logs/*
+!/server/logs/.gitkeep
