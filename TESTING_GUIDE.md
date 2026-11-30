@@ -8,9 +8,23 @@ The service accepts sensor readings, classifies water levels at 0.5, 1.0, and 1.
 
 ## Android and offline demo
 
-Build the Android app with the Firebase project's `app/google-services.json` to register a real FCM token. Use `http://10.0.2.2:5000` from the Android emulator. On a physical phone in the lab, use the PC's Wi-Fi IP and port 5000. Tap **Test Ping** and **Register Token**. Enter a phone number before registering to enable SMS targeting.
+Build with `gradlew.bat assembleDebug`. Add `app/google-services.json` from the matching Firebase project for real push and token registration. A build without it supports local tests and status polling.
 
-The app also has **Local Threshold Test** buttons for demonstrating the banner and ACK UI without a server.
+Complete resident setup, then open **Settings**. Use `http://10.0.2.2:5000` on the emulator or the PC's LAN address and port on a physical phone. **Test Ping** saves the URL and checks `/api/status`. **Register Token** also saves the optional SMS phone number and registers it with the current Firebase token. Leave the app open for the status polling fallback in mock or broker mode.
+
+The Settings sheet has **Local Threshold Test** buttons for a local 15-second countdown and acknowledgement. To test a real server ACK, trigger an alert from the server dashboard before tapping **I AM SAFE / ACKNOWLEDGE**. To exercise a late ACK, allow the server window to expire before the request arrives. A 409 shows the expired window. Status polling separately reports whether SMS fallback triggered.
+
+Enable Android notifications for the alarm sound, vibration, and heads-up alert. On Android 14 or later, use **Full-screen alert settings** to allow Level 3 to open the emergency screen on the lock screen. The backend uses high-priority data pushes, which allow the app to record actual receipt. For a notification+data message delivered to the system tray in the background, Android supplies the data when the notification is opened and the app records `push_opened`.
+
+### Phone-side lab timestamps
+
+Enable **SMS lab logging** in Settings on the receiving phone if its installer allows the Android SMS permission. The app matches the BayanAlert message format and logs its receipt time without saving the sender or message text. If the device cannot grant this permission, record the time from its SMS app during the trial.
+
+```powershell
+adb logcat -d -s BayanAlertLab:I '*:S' > android-lab.log
+```
+
+Use `epoch_ms` from `push_received`, `ack_sent`, and `ack_result` with the server's alert ID for R2. `poll_alert_received` and `push_opened` identify fallback observations. For R3, compare the server trigger and relay events with the recipient phone's `sms_received` timestamp. The SMS text carries severity without an alert ID, so run one no-ACK trial at a time. Synchronize the clocks before collecting data.
 
 ## Mock service
 
@@ -86,7 +100,7 @@ Set the following in the service environment and run `.\run_test_server.bat live
 - `GOOGLE_APPLICATION_CREDENTIALS` points to a Firebase service-account JSON file for the same project as the Android app. `FIREBASE_SA_PATH` is also supported. The service starts only if it can initialize Firebase Admin with the file.
 - `MQTT_BROKER`, `MQTT_CA_FILE`, and `MQTT_PASSWORD` configure the TLS broker connection. The username defaults to `bayan-server` and TLS defaults to 8883. For a broker on another host, set `BAYAN_BROKER_LOG` to the locally readable copy of that broker's Mosquitto log to collect R4 evidence.
 - `ANDROID_GW_URL` is the relay phone's `/send_sms` URL. Set `ANDROID_GW_API_KEY` to the key the phone expects in `X-API-Key`. The phone must validate it and accept JSON `{"phone":"+63…","text":"FLOOD LEVEL 2: 1.2m, rising. Evacuate."}`. A 2xx response is logged as accepted by the gateway. Confirm receipt on the recipient phone when measuring GSM delivery.
-- Set distinct `BAYAN_SENSOR_API_KEY`, `BAYAN_ACK_API_KEY`, and `BAYAN_ADMIN_API_KEY` values of at least 16 characters. Use the ACK value for `SENSOR_API_KEY` in the deployed app's `AlertApiClient.kt`. The bundled app's default key works with the mock and broker lab modes.
+- Set distinct `BAYAN_SENSOR_API_KEY`, `BAYAN_ACK_API_KEY`, and `BAYAN_ADMIN_API_KEY` values of at least 16 characters. Build the Android app with the same `BAYAN_ACK_API_KEY` as a Gradle property or environment variable. The app sends it in `X-API-Key` on ACK requests. The built-in lab key works with the default mock and broker configurations.
 - Live HTTP binds to `127.0.0.1:5000` by default. For phone access, place it behind a trusted HTTPS ingress or use a private network and set `BAYAN_HTTP_HOST` to the intended interface. The existing Android status and enrollment endpoints have no credentials. Restrict enrollment to your trusted resident devices at the network or ingress. Keep the SQLite file and logs private.
 
 The existing `registered_devices`, `alert_history`, `active_alerts`, and `sms_log` tables can be opened in place using `BAYAN_DB_PATH`. New tables track sensor state, alerts and deadlines, pending SMS, and evaluation events. Use a single service instance per database and log directory. A restart restores tracked pending deadlines and SMS requests that had yet to start. If the service stops during a gateway request, check the relay logs for its outcome. The service records the delivery as unknown and avoids a duplicate send.
