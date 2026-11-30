@@ -75,6 +75,12 @@ object FloodNotifications {
         }
         val open = PendingIntent.getActivity(context, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val ackIntent = Intent(context, NotificationReceiver::class.java).apply {
+            action = NotificationReceiver.ACK_ACTION
+            data = intent.data
+            putExtra("alert_id", alert.alertId)
+        }
+        val acknowledge = PendingIntent.getBroadcast(context, 0, ackIntent, PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(alert.title)
@@ -83,6 +89,7 @@ object FloodNotifications {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setContentIntent(open)
+            .addAction(R.drawable.ic_notification, "Acknowledge", acknowledge)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
         val system = context.getSystemService(NotificationManager::class.java)

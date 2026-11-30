@@ -3,6 +3,8 @@ package com.example.myapplication.core
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import com.example.myapplication.BuildConfig
+import com.example.myapplication.FloodNotifications
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import java.util.UUID
@@ -44,7 +46,7 @@ class AlertManager private constructor(private val context: Context) {
             latestPush = null
             resolutions.clear()
             prefs.edit().putString("server_url", url)
-                .remove("last_alert_id").remove("last_push_sent_ms").apply()
+                .remove("last_alert_id").remove("last_push_sent_ms").remove("ack_api_key").apply()
         }
     }
 
@@ -76,14 +78,22 @@ class AlertManager private constructor(private val context: Context) {
 
     @Synchronized fun resolution(id: String) = resolutions[id]
 
-    fun acknowledge(id: String, result: (AckOutcome) -> Unit) = api.acknowledge(serverUrl(), id, deviceId) { outcome ->
-        if (outcome in setOf(AckOutcome.CONFIRMED, AckOutcome.EXPIRED, AckOutcome.NOT_FOUND)) {
-            synchronized(this) {
-                resolutions[id] = outcome
-                if (resolutions.size > 32) resolutions.remove(resolutions.keys.first())
+    fun setAckKey(value: String) {
+        prefs.edit().putString("ack_api_key", value).apply()
+    }
+
+    fun acknowledge(id: String, result: (AckOutcome) -> Unit) {
+        FloodNotifications.cancel(context, id)
+        api.acknowledge(serverUrl(), id, deviceId, prefs.getString("ack_api_key", null)
+            ?: BuildConfig.BAYAN_ACK_API_KEY) { outcome ->
+            if (outcome in setOf(AckOutcome.CONFIRMED, AckOutcome.EXPIRED, AckOutcome.NOT_FOUND)) {
+                synchronized(this) {
+                    resolutions[id] = outcome
+                    if (resolutions.size > 32) resolutions.remove(resolutions.keys.first())
+                }
             }
+            result(outcome)
         }
-        result(outcome)
     }
 
     @Synchronized

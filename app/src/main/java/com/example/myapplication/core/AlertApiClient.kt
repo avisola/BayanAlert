@@ -1,7 +1,7 @@
 package com.example.myapplication.core
 
 import android.os.SystemClock
-import com.example.myapplication.BuildConfig
+import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -50,16 +50,18 @@ class AlertApiClient {
         }
     }
 
-    fun acknowledge(baseUrl: String, alertId: String, deviceId: String, result: (AckOutcome) -> Unit) {
+    fun acknowledge(baseUrl: String, alertId: String, deviceId: String, ackKey: String, result: (AckOutcome) -> Unit) {
         thread {
             val body = JSONObject()
                 .put("alert_id", alertId)
                 .put("device_id", deviceId)
                 .put("timestamp", System.currentTimeMillis())
             val outcome = runCatching {
-                val (code, json) = request(baseUrl, "/api/ack", body, BuildConfig.BAYAN_ACK_API_KEY) {
+                val (code, json) = request(baseUrl, "/api/ack", body, ackKey) {
                     LabEvents.record("ack_sent", alertId)
                 }
+                Log.i("OkHttp", "POST /api/ack HTTP $code")
+                LabEvents.record("ack_http", alertId, "http_status=$code")
                 when (code) {
                     200 -> if (json.optString("status") in setOf("ack_confirmed", "already_acknowledged")) {
                         AckOutcome.CONFIRMED
@@ -69,7 +71,12 @@ class AlertApiClient {
                     409 -> AckOutcome.EXPIRED
                     else -> AckOutcome.FAILED
                 }
-            }.getOrDefault(AckOutcome.FAILED)
+            }.getOrElse { error ->
+                val type = error.javaClass.simpleName
+                Log.w("OkHttp", "POST /api/ack failed: $type")
+                LabEvents.record("ack_error", alertId, "error=$type")
+                AckOutcome.FAILED
+            }
             LabEvents.record("ack_result", alertId, "outcome=${outcome.name}")
             result(outcome)
         }

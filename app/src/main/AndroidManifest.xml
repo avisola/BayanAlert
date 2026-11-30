@@ -25,6 +25,8 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="bayanalert_flood_alarm" />
 
+        <receiver android:name=".NotificationReceiver" android:exported="false" />
+
         <receiver
             android:name=".FloodSmsReceiver"
             android:exported="true"

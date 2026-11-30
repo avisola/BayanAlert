@@ -37,6 +37,7 @@ class ServerSettingsBottomSheet : BottomSheetDialogFragment(R.layout.bottom_shee
         super.onViewCreated(view, savedInstanceState)
         val url = view.findViewById<EditText>(R.id.etSheetServerUrl)
         val phone = view.findViewById<EditText>(R.id.etSheetPhone)
+        val ackKey = view.findViewById<EditText>(R.id.etSheetAckKey)
         val connection = view.findViewById<TextView>(R.id.tvSheetConnStatus)
         val registration = view.findViewById<TextView>(R.id.tvSheetTokenStatus)
         url.setText(manager.serverUrl())
@@ -51,9 +52,19 @@ class ServerSettingsBottomSheet : BottomSheetDialogFragment(R.layout.bottom_shee
                 url.error = "Enter an HTTP or HTTPS server address"
                 return null
             }
+            val key = ackKey.text.toString().trim()
+            if (key.any { it !in ' '..'~' }) {
+                ackKey.error = "Enter a valid HTTP ACK key"
+                return null
+            }
             if (manager.serverUrl() != value) {
                 manager.setServerUrl(value)
                 listener?.onServerUrlUpdated()
+            }
+            if (key.isNotEmpty()) {
+                manager.setAckKey(key)
+                ackKey.text.clear()
+                ackKey.hint = "ACK key saved for this server"
             }
             url.setText(value)
             return value
