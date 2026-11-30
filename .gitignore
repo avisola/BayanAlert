@@ -16,6 +16,8 @@ local.properties
 
 # Firebase - never commit this, it contains secret keys
 google-services.json
+/server/firebase-service-account.json
+*firebase-adminsdk*.json
 
 # Keystore files
 *.keystore
