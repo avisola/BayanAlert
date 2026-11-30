@@ -229,13 +229,15 @@ def check_firebase_payload():
         from firebase_admin import messaging
     except ImportError:
         return
-    alert = {"alert_id": "firebase-payload-test", "status": "LEVEL 2", "level": 1.0, "message": "Warning"}
+    alert = {"alert_id": "firebase-payload-test", "status": "LEVEL 2", "level": 1.0,
+             "message": "Warning", "deadline_ns": 1_800_000_000_123_000_000}
     with patch.object(fcm_dispatcher, "provider", return_value="fcm"), \
             patch.object(fcm_dispatcher, "initialize"), patch.object(messaging, "send") as send:
         check(fcm_dispatcher.dispatch_alert(alert, ["test-token"]) == (1, 0), "FCM adapter failed")
         message = send.call_args.args[0]
         check(message.android.priority == "high" and message.notification is None, "FCM message type changed")
-        check(set(message.data) == {"alert_id", "alert_level", "level", "message", "title", "timestamp"}
+        check(set(message.data) == {"alert_id", "alert_level", "level", "message", "title", "timestamp", "ack_deadline_ms"}
+              and message.data["ack_deadline_ms"] == "1800000000123"
               and message.data["alert_id"] == alert["alert_id"] and message.token == "test-token",
               "FCM payload incompatible with the Android app")
     print("Firebase Admin SDK message construction passed (delivery stubbed)")

@@ -79,6 +79,7 @@ def dispatch_alert(alert, tokens):
         "message": alert["message"],
         "title": f"BayanAlert: {alert['status']}",
         "timestamp": str(time.time_ns() // 1_000_000),
+        "ack_deadline_ms": str(alert["deadline_ns"] // 1_000_000),
     }
     futures = [_workers.submit(_send, app, alert_id, data, token) for token in tokens]
     success = sum(future.result() for future in as_completed(futures))

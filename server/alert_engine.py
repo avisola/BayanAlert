@@ -376,7 +376,10 @@ class AlertEngine:
                           (alert_id,)).fetchone():
                 return
             store.event(db, "fcm_started", alert_id=alert_id, provider=fcm_dispatcher.provider())
-            alert = dict(db.execute("SELECT * FROM active_alerts WHERE alert_id=?", (alert_id,)).fetchone())
+            alert = dict(db.execute(
+                "SELECT a.*, r.deadline_ns FROM active_alerts a JOIN alert_runtime r USING (alert_id) "
+                "WHERE alert_id=?", (alert_id,)
+            ).fetchone())
         tokens = store.get_all_tokens()
         success, failed = fcm_dispatcher.dispatch_alert(alert, tokens)
         with store.write() as db:
