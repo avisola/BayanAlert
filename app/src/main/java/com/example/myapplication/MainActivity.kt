@@ -1,155 +1,132 @@
 package com.example.myapplication
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import android.os.SystemClock
 import android.view.View
-import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.example.myapplication.core.AckOutcome
 import com.example.myapplication.core.AlertManager
 import com.example.myapplication.core.AlertPayload
 import com.example.myapplication.core.FloodLevel
+import com.example.myapplication.core.LabEvents
 import com.example.myapplication.core.ServerStatus
-import com.google.firebase.messaging.FirebaseMessaging
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.example.myapplication.ui.RecentAlertsRenderer
+import com.example.myapplication.ui.ServerSettingsBottomSheet
+import com.google.android.material.button.MaterialButton
 import java.util.Locale
+import java.util.Date
 
-class MainActivity : AppCompatActivity() {
+class ResidentAlertState : ViewModel() {
+    var alert: AlertPayload? = null
+    var deadline = 0L
+    var resolution: AckOutcome? = null
+    var smsTriggered = false
+    var inFlight = false
+    var demo = false
+    var arrival = 0L
+    var snapshot: ServerStatus? = null
+    var serverReachable: Boolean? = null
+}
 
-    companion object {
-        const val TAG = "BayanAlert_Main"
-        const val PERMISSION_REQUEST_POST_NOTIFICATIONS = 101
+open class MainActivity : AppCompatActivity(), ServerSettingsBottomSheet.Listener {
+    protected open val emergencyScreen = false
+    private val manager by lazy { AlertManager.getInstance(this) }
+    private val state by lazy { ViewModelProvider(this)[ResidentAlertState::class.java] }
+    private val main = Handler(Looper.getMainLooper())
+    private var foreground = false
+    private var pollGeneration = 0
 
-        /** How often to poll GET /api/status (milliseconds). */
-        const val POLL_INTERVAL_MS = 3000L
+    private val pushListener: (AlertPayload) -> Unit = { alert ->
+        main.post {
+            if (foreground && manager.latestPush?.alertId == alert.alertId) showPush(alert)
+        }
     }
 
-    // -----------------------------------------------------------------------
-    // Views
-    // -----------------------------------------------------------------------
-    private lateinit var layoutAlertBanner: LinearLayout
-    private lateinit var tvAlertLevelTitle: TextView
-    private lateinit var tvWaterLevelValue: TextView
-    private lateinit var tvAlertMessage: TextView
-    private lateinit var tvLastUpdated: TextView
-    private lateinit var tvLocation: TextView
-    private lateinit var tvServerConnStatus: TextView
-    private lateinit var tvAckCountdown: TextView
-    private lateinit var btnAcknowledge: Button
-    private lateinit var tvAckStatus: TextView
-    private lateinit var etServerUrl: EditText
-    private lateinit var etPhoneNumber: EditText
-    private lateinit var btnSaveServer: Button
-    private lateinit var btnRegisterToken: Button
-    private lateinit var tvFcmTokenStatus: TextView
-
-    // Simulation buttons
-    private lateinit var btnSimNormal: Button
-    private lateinit var btnSimLevel1: Button
-    private lateinit var btnSimLevel2: Button
-    private lateinit var btnSimLevel3: Button
-
-    // -----------------------------------------------------------------------
-    // State
-    // -----------------------------------------------------------------------
-    private var currentAlertId: String? = null
-    private var currentFcmToken: String? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    private val alertManager by lazy { AlertManager.getInstance(this) }
-
-    /** Periodic polling runnable — calls GET /api/status every POLL_INTERVAL_MS. */
-    private val pollRunnable = object : Runnable {
+    private val poll = object : Runnable {
         override fun run() {
-            pollServerStatus()
-            mainHandler.postDelayed(this, POLL_INTERVAL_MS)
+            if (!foreground) return
+            val generation = pollGeneration
+            val url = manager.serverUrl()
+            val requested = SystemClock.elapsedRealtime()
+            manager.status(url) { status ->
+                main.post {
+                    if (foreground && generation == pollGeneration && url == manager.serverUrl()) {
+                        state.serverReachable = status != null
+                        if (status != null && requested >= state.arrival) showStatus(status) else render()
+                        main.postDelayed(this, 2000)
+                    }
+                }
+            }
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Alert listener (for in-process FCM data delivered while app is open)
-    // -----------------------------------------------------------------------
-    private val alertListener: (AlertPayload) -> Unit = { alert ->
-        mainHandler.post {
-            updateFloodUi(alert.waterLevelMeters, alert.floodLevel.code, alert.message)
-            currentAlertId = alert.alertId
+    private val ticker = object : Runnable {
+        override fun run() {
+            renderAck()
+            main.postDelayed(this, 200)
         }
     }
-
-    private val alertReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            intent?.let { handleAlertIntent(it) }
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Lifecycle
-    // -----------------------------------------------------------------------
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContentView(R.layout.activity_main)
-
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+        setContentView(if (emergencyScreen) R.layout.activity_emergency_alert else R.layout.activity_main)
+        val content = findViewById<View>(if (emergencyScreen) R.id.emergencyContent else R.id.dashboardHeader)
+        val top = content.paddingTop
+        val bottom = content.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(view.paddingLeft, top + bars.top, view.paddingRight,
+                bottom + if (emergencyScreen) bars.bottom else 0)
+            if (!emergencyScreen) findViewById<View>(R.id.dashboardScroll).setPadding(0, 0, 0, bars.bottom)
             insets
         }
-
-        initViews()
-        requestNotificationPermission()
-        loadPreferences()
-        setupListeners()
-        fetchFcmToken()
-
-        // Handle intent if opened from a notification tap
-        intent?.let { handleAlertIntent(it) }
+        FloodNotifications.createChannel(this)
+        ackButton().setOnClickListener { acknowledge() }
+        if (emergencyScreen) {
+            findViewById<View>(R.id.btnEmergencyRescue).visibility = View.GONE
+            findViewById<View>(R.id.tvEmergencyDismiss).setOnClickListener { finish() }
+        } else {
+            findViewById<View>(R.id.btnNeedRescue).visibility = View.GONE
+            findViewById<View>(R.id.btnOpenSettings).setOnClickListener {
+                ServerSettingsBottomSheet().show(supportFragmentManager, "server_settings")
+            }
+        }
+        if (savedInstanceState == null && !handleAlertIntent(intent) && !emergencyScreen &&
+            !manager.isSetupCompleted()) {
+            startActivity(Intent(this, com.example.myapplication.ui.SetupActivity::class.java))
+        }
+        render()
     }
 
-    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onStart() {
         super.onStart()
-        alertManager.addAlertListener(alertListener)
-
-        val filter = IntentFilter(MyFirebaseMessagingService.ACTION_ALERT_RECEIVED)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(alertReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(alertReceiver, filter)
-        }
-
-        // Start periodic polling so we catch missed FCM pushes + drive countdown
-        mainHandler.post(pollRunnable)
+        foreground = true
+        manager.listeners.add(pushListener)
+        manager.latestPush?.let(::showPush)
+        main.post(poll)
+        main.post(ticker)
     }
 
     override fun onStop() {
+        foreground = false
+        pollGeneration++
+        manager.listeners.remove(pushListener)
+        main.removeCallbacks(poll)
+        main.removeCallbacks(ticker)
         super.onStop()
-        alertManager.removeAlertListener(alertListener)
-        mainHandler.removeCallbacks(pollRunnable)
-        try {
-            unregisterReceiver(alertReceiver)
-        } catch (_: Exception) {}
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -158,308 +135,203 @@ class MainActivity : AppCompatActivity() {
         handleAlertIntent(intent)
     }
 
-    // -----------------------------------------------------------------------
-    // View init & preferences
-    // -----------------------------------------------------------------------
-
-    private fun initViews() {
-        layoutAlertBanner   = findViewById(R.id.layoutAlertBanner)
-        tvAlertLevelTitle   = findViewById(R.id.tvAlertLevelTitle)
-        tvWaterLevelValue   = findViewById(R.id.tvWaterLevelValue)
-        tvAlertMessage      = findViewById(R.id.tvAlertMessage)
-        tvLastUpdated       = findViewById(R.id.tvLastUpdated)
-        tvLocation          = findViewById(R.id.tvLocation)
-        tvServerConnStatus  = findViewById(R.id.tvServerConnStatus)
-        tvAckCountdown      = findViewById(R.id.tvAckCountdown)
-        btnAcknowledge      = findViewById(R.id.btnAcknowledge)
-        tvAckStatus         = findViewById(R.id.tvAckStatus)
-        etServerUrl         = findViewById(R.id.etServerUrl)
-        etPhoneNumber       = findViewById(R.id.etPhoneNumber)
-        btnSaveServer       = findViewById(R.id.btnSaveServer)
-        btnRegisterToken    = findViewById(R.id.btnRegisterToken)
-        tvFcmTokenStatus    = findViewById(R.id.tvFcmTokenStatus)
-
-        btnSimNormal  = findViewById(R.id.btnSimNormal)
-        btnSimLevel1  = findViewById(R.id.btnSimLevel1)
-        btnSimLevel2  = findViewById(R.id.btnSimLevel2)
-        btnSimLevel3  = findViewById(R.id.btnSimLevel3)
+    private fun handleAlertIntent(intent: Intent): Boolean {
+        val alert = FloodNotifications.readExtras(intent, System.currentTimeMillis()) ?: return false
+        if (!emergencyScreen) {
+            // FCM delivers background notification+data extras only when the user opens the tray item.
+            if (!manager.acceptPush(alert, "push_opened") && manager.latestPush?.alertId != alert.alertId) {
+                return true
+            }
+        }
+        showPush(alert)
+        return true
     }
 
-    private fun loadPreferences() {
-        etServerUrl.setText(alertManager.getServerUrl())
-        // Restore saved phone number
-        alertManager.getStoredPhoneNumber()?.let { etPhoneNumber.setText(it) }
+    private fun showPush(alert: AlertPayload) {
+        val current = state.alert
+        if (current?.alertId == alert.alertId) return
+        if (!state.demo && current != null && current.serverTimestampMs > 0 &&
+            alert.serverTimestampMs in 1 until current.serverTimestampMs) return
+        val remaining = (alert.deadlineMs - System.currentTimeMillis()).coerceIn(0, AlertPayload.ACK_WINDOW_MS)
+        setAlert(alert, SystemClock.elapsedRealtime() + remaining)
     }
 
-    private fun saveServerUrl(): String {
-        var url = etServerUrl.text.toString().trim()
-        if (url.endsWith("/")) url = url.substring(0, url.length - 1)
-        alertManager.setServerUrl(url)
-        return url
+    private fun setAlert(alert: AlertPayload, deadline: Long, demo: Boolean = false) {
+        state.alert = alert
+        state.deadline = deadline
+        state.resolution = if (demo) null else manager.resolution(alert.alertId)
+        state.smsTriggered = false
+        state.inFlight = false
+        state.demo = demo
+        state.arrival = SystemClock.elapsedRealtime()
+        render()
     }
 
-    private fun savePhoneNumber(): String? {
-        val number = etPhoneNumber.text.toString().trim()
-        return if (number.isNotBlank()) {
-            alertManager.savePhoneNumber(number)
-            number
-        } else null
-    }
-
-    // -----------------------------------------------------------------------
-    // Listeners
-    // -----------------------------------------------------------------------
-
-    private fun setupListeners() {
-        // Ping Alert Server
-        btnSaveServer.setOnClickListener {
-            saveServerUrl()
-            savePhoneNumber()
-            tvAckStatus.text = "Pinging alert server…"
-            alertManager.pingServer { success, msg ->
-                mainHandler.post {
-                    if (success) {
-                        Toast.makeText(this, "Alert Server Online!", Toast.LENGTH_SHORT).show()
-                        tvAckStatus.text = "Server Online — $msg"
-                        tvAckStatus.setTextColor(Color.parseColor("#2E7D32"))
-                    } else {
-                        Toast.makeText(this, "Server unreachable: $msg", Toast.LENGTH_SHORT).show()
-                        tvAckStatus.text = "Unreachable ($msg)"
-                        tvAckStatus.setTextColor(Color.parseColor("#C62828"))
-                    }
+    private fun showStatus(status: ServerStatus) {
+        state.snapshot = status
+        val active = status.activeAlert
+        if (active == null || (emergencyScreen && state.alert?.alertId?.let { it != active.alertId } == true)) {
+            if (!state.demo && !emergencyScreen) {
+                state.alert?.let {
+                    manager.clearPush(it.alertId)
+                    FloodNotifications.cancel(this, it.alertId)
                 }
+                state.alert = null
             }
-        }
-
-        // Register / Resync Token (includes phone number)
-        btnRegisterToken.setOnClickListener {
-            val token = currentFcmToken
-            val phone = savePhoneNumber()
-            if (token != null) {
-                alertManager.registerDeviceToken(token, phone) { success, msg ->
-                    mainHandler.post {
-                        tvFcmTokenStatus.text = if (success)
-                            "Token: Synced ✓  SMS: ${phone ?: "not set"}"
-                        else
-                            "Token: Offline mode ($msg)"
-                    }
-                }
-            } else {
-                fetchFcmToken()
-            }
-        }
-
-        // Acknowledge Alert Button
-        btnAcknowledge.setOnClickListener {
-            val alertId = currentAlertId ?: System.currentTimeMillis().toString()
-            tvAckStatus.text = "Transmitting ACK…"
-            alertManager.acknowledgeAlert(alertId) { result ->
-                mainHandler.post {
-                    val timeStr = SimpleDateFormat("h:mm:ss a", Locale.getDefault()).format(Date())
-                    if (result.isSuccess) {
-                        Toast.makeText(this, "ACK Confirmed by Server!", Toast.LENGTH_SHORT).show()
-                        tvAckStatus.text = "ACK Confirmed at $timeStr (SMS fallback cancelled)"
-                        tvAckStatus.setTextColor(Color.parseColor("#2E7D32"))
-                        tvAckCountdown.visibility = View.GONE
-                    } else {
-                        Toast.makeText(this, "Offline ACK logged at $timeStr", Toast.LENGTH_SHORT).show()
-                        tvAckStatus.text = "Locally Acknowledged at $timeStr (Offline)"
-                        tvAckStatus.setTextColor(Color.parseColor("#2E7D32"))
-                    }
-                }
-            }
-        }
-
-        // Demo Simulation Buttons
-        btnSimNormal.setOnClickListener {
-            val alert = alertManager.processIncomingData(mapOf("level" to "0.25", "alert_level" to "NORMAL"))
-            updateFloodUi(alert.waterLevelMeters, alert.floodLevel.code, alert.message)
-        }
-        btnSimLevel1.setOnClickListener {
-            val alert = alertManager.processIncomingData(mapOf("level" to "0.65", "alert_level" to "LEVEL 1"))
-            updateFloodUi(alert.waterLevelMeters, alert.floodLevel.code, alert.message)
-        }
-        btnSimLevel2.setOnClickListener {
-            val alert = alertManager.processIncomingData(mapOf("level" to "1.20", "alert_level" to "LEVEL 2"))
-            updateFloodUi(alert.waterLevelMeters, alert.floodLevel.code, alert.message)
-        }
-        btnSimLevel3.setOnClickListener {
-            val alert = alertManager.processIncomingData(mapOf("level" to "1.85", "alert_level" to "LEVEL 3"))
-            updateFloodUi(alert.waterLevelMeters, alert.floodLevel.code, alert.message)
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Notification permission
-    // -----------------------------------------------------------------------
-
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    PERMISSION_REQUEST_POST_NOTIFICATIONS
-                )
-            }
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // FCM token
-    // -----------------------------------------------------------------------
-
-    private fun fetchFcmToken() {
-        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-            if (task.isSuccessful) {
-                val token = task.result
-                currentFcmToken = token
-                Log.d(TAG, "FCM Token: $token")
-                tvFcmTokenStatus.text = "FCM Token: …${token.takeLast(12)} (Ready)"
-
-                val phone = alertManager.getStoredPhoneNumber()
-                alertManager.registerDeviceToken(token, phone) { success, _ ->
-                    mainHandler.post {
-                        if (success) {
-                            tvFcmTokenStatus.text = "Token: Synced ✓  SMS: ${phone ?: "not set"}"
-                        }
-                    }
-                }
-            } else {
-                Log.e(TAG, "Failed to get FCM token", task.exception)
-                tvFcmTokenStatus.text = "FCM Token: Offline / Simulated mode"
-            }
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Server status polling  (catches missed alerts + drives countdown)
-    // -----------------------------------------------------------------------
-
-    private fun pollServerStatus() {
-        alertManager.fetchServerStatus { status ->
-            mainHandler.post {
-                if (status != null) {
-                    applyServerStatus(status)
-                } else {
-                    tvServerConnStatus.text = "Server: Offline"
-                    tvServerConnStatus.setTextColor(Color.parseColor("#C62828"))
-                }
-            }
-        }
-    }
-
-    /**
-     * Apply a ServerStatus snapshot to the UI.
-     * - Updates sensor node label
-     * - Shows / hides ACK countdown timer
-     * - Catches alerts missed by FCM (phone was offline)
-     */
-    private fun applyServerStatus(status: ServerStatus) {
-        // Update connection badge
-        tvServerConnStatus.text = if (status.mqttConnected)
-            "Server: Online  ●  MQTT Connected"
-        else
-            "Server: Online  ●  MQTT Offline"
-        tvServerConnStatus.setTextColor(Color.parseColor("#2E7D32"))
-
-        // Update sensor node label
-        tvLocation.text = "Node: ${status.lastNodeId}"
-
-        val alert = status.activeAlert ?: run {
-            // No active alert on server — make sure countdown is hidden
-            tvAckCountdown.visibility = View.GONE
+            render()
             return
         }
-
-        // --- Active alert exists on server ---
-        // If we don't already know about this alert (FCM was missed), adopt it
-        if (currentAlertId != alert.alertId) {
-            currentAlertId = alert.alertId
-            updateFloodUi(alert.level, alert.status, alert.message)
-        }
-
-        // Update live ACK countdown
-        if (alert.acknowledged) {
-            tvAckCountdown.visibility = View.GONE
-            tvAckStatus.text = "✓ Acknowledged at ${alert.ackTime ?: "—"} (SMS cancelled)"
-            tvAckStatus.setTextColor(Color.parseColor("#2E7D32"))
-        } else if (alert.smsFallbackFired) {
-            tvAckCountdown.text = "⚠ SMS Fallback Dispatched!"
-            tvAckCountdown.setTextColor(Color.parseColor("#C62828"))
-            tvAckCountdown.visibility = View.VISIBLE
-            tvAckStatus.text = "15s timeout expired — SMS sent to residents"
-            tvAckStatus.setTextColor(Color.parseColor("#C62828"))
-        } else {
-            // Countdown is still running
-            val remaining = alert.timerRemaining
-            tvAckCountdown.text = "⏳ ${remaining}s remaining"
-            tvAckCountdown.setTextColor(
-                if (remaining <= 5) Color.parseColor("#C62828")
-                else Color.parseColor("#E65100")
-            )
-            tvAckCountdown.visibility = View.VISIBLE
-            tvAckStatus.text = "Waiting for your acknowledgement…"
-            tvAckStatus.setTextColor(Color.parseColor("#E65100"))
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Alert intent (from notification tap or broadcast)
-    // -----------------------------------------------------------------------
-
-    private fun handleAlertIntent(intent: Intent) {
-        val levelStr   = intent.getStringExtra("level")
-        val alertLevel = intent.getStringExtra("alert_level")
-        val message    = intent.getStringExtra("message")
-        val alertId    = intent.getStringExtra("alert_id")
-
-        if (alertId != null) currentAlertId = alertId
-
-        if (levelStr != null || alertLevel != null) {
-            val waterLevel = levelStr?.toDoubleOrNull() ?: 1.0
-            val lvl = alertLevel ?: "LEVEL 2"
-            val msg = message ?: "Rising water level detected."
-            updateFloodUi(waterLevel, lvl, msg)
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // UI update
-    // -----------------------------------------------------------------------
-
-    private fun updateFloodUi(waterLevel: Double, alertLevelCode: String, message: String) {
-        currentAlertId = currentAlertId ?: System.currentTimeMillis().toString()
-        val floodLevel = FloodLevel.fromCode(alertLevelCode)
-
-        tvWaterLevelValue.text = String.format(Locale.US, "%.2f m", waterLevel)
-        tvAlertLevelTitle.text = floodLevel.title
-        tvAlertMessage.text    = message
-
-        val timeFormat = SimpleDateFormat("h:mm:ss a", Locale.getDefault())
-        tvLastUpdated.text = "Updated: ${timeFormat.format(Date())}"
-
-        val color = Color.parseColor(floodLevel.hexColor)
-        layoutAlertBanner.setBackgroundColor(color)
-
-        if (floodLevel.isEmergency) {
-            btnAcknowledge.visibility = View.VISIBLE
-            btnAcknowledge.setBackgroundColor(color)
-            tvAckStatus.text = when (floodLevel) {
-                FloodLevel.LEVEL_3 -> "Status: URGENT — Immediate evacuation required!"
-                FloodLevel.LEVEL_2 -> "Status: WARNING — Please acknowledge within 15s!"
-                FloodLevel.LEVEL_1 -> "Status: Advisory issued — Acknowledge receipt"
-                else -> "Status: Standing by"
+        if (state.alert?.alertId != active.alertId) {
+            val now = System.currentTimeMillis()
+            val level = FloodLevel.fromCode(active.status)
+            val alert = AlertPayload(active.alertId, level, active.level,
+                "BayanAlert: ${level.title}", active.message, 0, now + (active.deadlineElapsedMs -
+                    SystemClock.elapsedRealtime()).coerceAtLeast(0), now)
+            setAlert(alert, active.deadlineElapsedMs)
+            LabEvents.record("poll_alert_received", active.alertId)
+            if (!active.acknowledged && !active.smsFallbackFired && state.resolution == null &&
+                active.deadlineElapsedMs > SystemClock.elapsedRealtime()) {
+                FloodNotifications.show(this, alert)
             }
-            tvAckStatus.setTextColor(color)
-        } else {
-            btnAcknowledge.visibility = View.VISIBLE
-            btnAcknowledge.setBackgroundColor(Color.parseColor("#0288D1"))
-            tvAckStatus.text = "Status: Normal — No active emergency"
-            tvAckStatus.setTextColor(Color.parseColor("#757575"))
-            tvAckCountdown.visibility = View.GONE
         }
+        state.deadline = active.deadlineElapsedMs
+        if (active.acknowledged) state.resolution = AckOutcome.CONFIRMED
+        if (active.smsFallbackFired) state.smsTriggered = true
+        if (active.acknowledged || active.smsFallbackFired) {
+            FloodNotifications.cancel(this, active.alertId)
+            manager.clearPush(active.alertId)
+        }
+        render()
+    }
+
+    private fun acknowledge() {
+        val alert = state.alert ?: return
+        if (state.inFlight || state.smsTriggered || state.resolution in
+            setOf(AckOutcome.CONFIRMED, AckOutcome.EXPIRED, AckOutcome.NOT_FOUND)) return
+        state.resolution = null
+        FloodNotifications.cancel(this, alert.alertId)
+        if (state.demo) {
+            state.resolution = if (timeRemaining() > 0) AckOutcome.CONFIRMED else AckOutcome.EXPIRED
+            LabEvents.record("demo_ack", alert.alertId)
+            renderAck()
+            return
+        }
+        state.inFlight = true
+        renderAck()
+        val id = alert.alertId
+        manager.acknowledge(id) { outcome ->
+            main.post {
+                if (state.alert?.alertId == id) {
+                    state.inFlight = false
+                    if (state.resolution != AckOutcome.CONFIRMED && !state.smsTriggered) state.resolution = outcome
+                    if (!isDestroyed) renderAck()
+                }
+            }
+        }
+    }
+
+    private fun timeRemaining() = ((state.deadline - SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0)
+
+    private fun ackButton() = findViewById<MaterialButton>(
+        if (emergencyScreen) R.id.btnEmergencySafe else R.id.btnIamSafe
+    )
+
+    private fun renderAck() {
+        val alert = state.alert
+        val pending = alert != null && !state.smsTriggered && state.resolution !in
+            setOf(AckOutcome.CONFIRMED, AckOutcome.EXPIRED, AckOutcome.NOT_FOUND)
+        ackButton().visibility = if (alert != null) View.VISIBLE else View.GONE
+        ackButton().isEnabled = pending && !state.inFlight
+        ackButton().text = "I AM SAFE / ACKNOWLEDGE"
+        val countdown = findViewById<TextView>(if (emergencyScreen) R.id.tvEmergencyCountdown else R.id.tvAckCountdown)
+        countdown.visibility = if (pending) View.VISIBLE else View.GONE
+        countdown.text = "${timeRemaining()}s remaining"
+        val status = findViewById<TextView>(if (emergencyScreen) R.id.tvEmergencySmsNotice else R.id.tvAckStatus)
+        status.text = when {
+            alert == null -> "Standing by"
+            state.inFlight -> "Sending acknowledgement…"
+            state.resolution == AckOutcome.CONFIRMED ->
+                if (state.demo) "Demo acknowledgement saved on this phone." else "Acknowledged by server. SMS fallback cancelled."
+            state.smsTriggered -> "SMS fallback triggered."
+            state.resolution == AckOutcome.EXPIRED ->
+                if (state.demo) "Demo acknowledgement window expired." else "The server’s ACK window expired. SMS fallback is due or has started."
+            state.resolution == AckOutcome.NOT_FOUND -> "This alert is no longer available on the server."
+            state.resolution == AckOutcome.UNAUTHORIZED -> "ACK rejected. Check the app’s configured ACK key."
+            state.resolution == AckOutcome.FAILED -> "ACK could not be confirmed. Tap to retry."
+            state.demo -> "Local test. The acknowledgement stays on this phone."
+            timeRemaining() == 0L -> "ACK window elapsed. Waiting for server status."
+            else -> "Acknowledge receipt to cancel SMS fallback."
+        }
+    }
+
+    private fun render() {
+        val alert = state.alert
+        val snapshot = state.snapshot
+        val severity = alert?.floodLevel ?: FloodLevel.fromCode(snapshot?.currentStatus)
+        val height = alert?.waterLevelMeters ?: snapshot?.currentLevel ?: 0.25
+        val color = Color.parseColor(severity.hexColor)
+        fun label(id: Int, value: String) { findViewById<TextView>(id).text = value }
+        fun meters() = String.format(Locale.US, "%.2f m", height)
+        if (emergencyScreen) {
+            label(R.id.tvEmergencyNode, snapshot?.lastNodeId ?: "Flood monitoring node")
+            label(R.id.tvAlertReceivedAt, alert?.let {
+                "Alert received ${android.text.format.DateFormat.getTimeFormat(this).format(Date(it.receivedAtMs))}"
+            }.orEmpty())
+            label(R.id.tvEmergencyLevelTitle, severity.title)
+            label(R.id.tvEmergencyWaterLevel, meters())
+            label(R.id.tvEmergencySubtitle, alert?.message ?: severity.defaultAdvice)
+            label(R.id.tvEmergencyUpdatedAt, snapshot?.lastSensorUpdate?.let { "Sensor updated $it" }.orEmpty())
+            label(R.id.tvCalloutTitle, severity.calloutTitle)
+            label(R.id.tvCalloutBody, severity.calloutBody)
+            findViewById<View>(R.id.emergencyAlertRoot).setBackgroundColor(color)
+        } else {
+            label(R.id.tvLocation, snapshot?.lastNodeId ?: "Pallocan West")
+            label(R.id.tvAlertLevelTitle, severity.title)
+            label(R.id.tvWaterLevelValue, meters())
+            label(R.id.tvAlertMessage, alert?.message ?: severity.defaultAdvice)
+            label(R.id.tvLastUpdated, when {
+                state.demo -> "Local threshold test"
+                state.serverReachable == false -> "Server unreachable"
+                snapshot == null -> "Waiting for live status"
+                snapshot.mqttConnected -> "Live status • MQTT connected"
+                else -> "Live status • HTTP polling"
+            })
+            findViewById<View>(R.id.layoutAlertBanner).setBackgroundColor(color)
+            listOf(R.id.segNormal, R.id.segLevel1, R.id.segLevel2, R.id.segLevel3)
+                .forEachIndexed { index, id -> findViewById<View>(id).alpha = if (index == severity.ordinal) 1f else 0.4f }
+            RecentAlertsRenderer.render(
+                findViewById<LinearLayout>(R.id.layoutRecentAlertsList),
+                findViewById<TextView>(R.id.tvRecentAlertsEmpty), snapshot?.history.orEmpty()
+            )
+        }
+        ackButton().backgroundTintList = ColorStateList.valueOf(color)
+        renderAck()
+    }
+
+    override fun onServerUrlUpdated() {
+        state.alert?.let { FloodNotifications.cancel(this, it.alertId) }
+        state.alert = null
+        state.snapshot = null
+        state.serverReachable = null
+        state.demo = false
+        pollGeneration++
+        main.removeCallbacks(poll)
+        if (foreground) main.post(poll)
+        render()
+    }
+
+    override fun onSimulateFloodLevel(height: Double) {
+        val level = FloodLevel.fromWaterLevel(height)
+        if (!level.isEmergency) {
+            state.alert = null
+            state.snapshot = null
+            state.demo = true
+            render()
+            return
+        }
+        val now = System.currentTimeMillis()
+        setAlert(AlertPayload("demo_$now", level, height, "BayanAlert demo", level.defaultAdvice,
+            now, now + AlertPayload.ACK_WINDOW_MS, now),
+            SystemClock.elapsedRealtime() + AlertPayload.ACK_WINDOW_MS, demo = true)
     }
 }

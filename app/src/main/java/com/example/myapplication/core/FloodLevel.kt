@@ -11,40 +11,60 @@ enum class FloodLevel(
     val code: String,
     val minHeightMeters: Double,
     val title: String,
+    val shortLabel: String,
+    val badgeLabel: String,
     val defaultAdvice: String,
+    val calloutTitle: String,
+    val calloutBody: String,
     val hexColor: String,
     val isEmergency: Boolean
 ) {
     NORMAL(
         code = "NORMAL",
         minHeightMeters = 0.0,
-        title = "NORMAL",
-        defaultAdvice = "River water level is within safe limits.",
-        hexColor = "#2E7D32", // Green
+        title = "Normal",
+        shortLabel = "Normal",
+        badgeLabel = "NORMAL",
+        defaultAdvice = "Water level is within safe limits",
+        calloutTitle = "Within safe limits",
+        calloutBody = "Water level has returned to normal. Continue monitoring local updates.",
+        hexColor = "#52A634",
         isEmergency = false
     ),
     LEVEL_1(
         code = "LEVEL 1",
         minHeightMeters = 0.5,
-        title = "LEVEL 1 - ADVISORY",
-        defaultAdvice = "Advisory: Rising water detected. Monitor conditions closely.",
-        hexColor = "#F57F17", // Amber
+        title = "LEVEL 1",
+        shortLabel = "Lvl 1",
+        badgeLabel = "LVL 1",
+        defaultAdvice = "Water level rising",
+        calloutTitle = "Monitor flood conditions",
+        calloutBody = "Rising water detected in your area. Keep emergency kits and valuables ready.",
+        hexColor = "#F58216",
         isEmergency = true
     ),
     LEVEL_2(
         code = "LEVEL 2",
         minHeightMeters = 1.0,
-        title = "LEVEL 2 - WARNING",
-        defaultAdvice = "Warning: Floodwaters rising rapidly. Prepare belongings and evacuation documents.",
-        hexColor = "#E65100", // Orange
+        title = "LEVEL 2",
+        shortLabel = "Lvl 2",
+        badgeLabel = "LVL 2",
+        defaultAdvice = "Water level rising",
+        calloutTitle = "Prepare to evacuate",
+        calloutBody = "Move family members, documents and valuables to higher ground now.",
+        hexColor = "#DC4E07",
         isEmergency = true
     ),
     LEVEL_3(
         code = "LEVEL 3",
         minHeightMeters = 1.5,
-        title = "LEVEL 3 - CRITICAL EVACUATION",
-        defaultAdvice = "CRITICAL: Immediate danger! Move to designated barangay evacuation center immediately.",
-        hexColor = "#C62828", // Red
+        title = "LEVEL 3",
+        shortLabel = "Lvl 3",
+        badgeLabel = "LVL 3",
+        defaultAdvice = "Critical flood level reached",
+        calloutTitle = "Evacuate immediately",
+        calloutBody = "Immediate danger! Proceed to your designated barangay evacuation center now.",
+        hexColor = "#C42424",
         isEmergency = true
     );
 
@@ -66,11 +86,11 @@ enum class FloodLevel(
          */
         fun fromCode(code: String?): FloodLevel {
             if (code == null) return NORMAL
-            val normalized = code.uppercase()
+            val normalized = code.trim().uppercase().replace('_', ' ')
             return when {
-                normalized.contains("3") -> LEVEL_3
-                normalized.contains("2") -> LEVEL_2
-                normalized.contains("1") -> LEVEL_1
+                normalized in setOf("3", "LEVEL 3", "LVL 3") -> LEVEL_3
+                normalized in setOf("2", "LEVEL 2", "LVL 2") -> LEVEL_2
+                normalized in setOf("1", "LEVEL 1", "LVL 1") -> LEVEL_1
                 else -> NORMAL
             }
         }

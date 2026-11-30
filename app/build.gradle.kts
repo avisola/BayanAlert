@@ -1,8 +1,15 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    id("com.google.gms.google-services")
 }
+
+if (file("google-services.json").isFile) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
+val ackApiKey = providers.gradleProperty("BAYAN_ACK_API_KEY")
+    .orElse(providers.environmentVariable("BAYAN_ACK_API_KEY"))
+    .getOrElse("bayan-sensor-key-2026")
 
 android {
     namespace = "com.example.myapplication"
@@ -16,7 +23,12 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val escapedKey = ackApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
+        require(ackApiKey.isNotBlank() && ackApiKey.none { it.isISOControl() }) { "Invalid BAYAN_ACK_API_KEY" }
+        buildConfigField("String", "BAYAN_ACK_API_KEY", "\"$escapedKey\"")
     }
+
+    buildFeatures { buildConfig = true }
 
     buildTypes {
         release {

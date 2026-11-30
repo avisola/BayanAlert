@@ -3,245 +3,105 @@ package com.example.myapplication.core
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
-import android.util.Log
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArraySet
 
-/**
- * Core business logic manager for BayanAlert resident client.
- * Handles alert state, latency evaluation, acknowledgement dispatch,
- * token management, phone-number registration, and status polling.
- */
-class AlertManager private constructor(context: Context) {
-
+class AlertManager private constructor(private val context: Context) {
     companion object {
-        private const val TAG = "AlertManager"
-        private const val PREFS_NAME = "BayanAlertPrefs"
-        private const val KEY_SERVER_URL = "server_url"
-        private const val KEY_FCM_TOKEN = "fcm_token"
-        private const val KEY_LAST_ALERT_ID = "last_alert_id"
-        private const val KEY_PHONE_NUMBER = "phone_number"
-        private const val KEY_DEVICE_ID = "device_id"
-        private const val DEFAULT_SERVER_URL = "http://10.0.2.2:5000"
+        const val DEFAULT_SERVER_URL = "http://10.0.2.2:5000"
+        @Volatile private var instance: AlertManager? = null
 
-        @Volatile
-        private var instance: AlertManager? = null
-
-        fun getInstance(context: Context): AlertManager {
-            return instance ?: synchronized(this) {
-                instance ?: AlertManager(context.applicationContext).also { instance = it }
-            }
+        fun getInstance(context: Context): AlertManager = instance ?: synchronized(this) {
+            instance ?: AlertManager(context.applicationContext).also { instance = it }
         }
     }
 
-    private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val apiClient = AlertApiClient(getServerUrl())
+    private val prefs = context.getSharedPreferences("BayanAlertPrefs", Context.MODE_PRIVATE)
+    private val api = AlertApiClient()
+    val listeners = CopyOnWriteArraySet<(AlertPayload) -> Unit>()
 
-    private val alertListeners = mutableListOf<(AlertPayload) -> Unit>()
-    private var currentActiveAlert: AlertPayload? = null
+    @Volatile var latestPush: AlertPayload? = null
+        private set
 
-    init {
-        apiClient.setBaseUrl(getServerUrl())
-    }
-
-    // -----------------------------------------------------------------------
-    // Server URL
-    // -----------------------------------------------------------------------
-
-    fun getServerUrl(): String {
-        return prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
-    }
-
-    fun setServerUrl(url: String) {
-        val sanitized = url.trim().removeSuffix("/")
-        prefs.edit().putString(KEY_SERVER_URL, sanitized).apply()
-        apiClient.setBaseUrl(sanitized)
-    }
-
-    // -----------------------------------------------------------------------
-    // Device ID  — unique per physical device (persisted on first run)
-    // -----------------------------------------------------------------------
-
-    /**
-     * Returns a device-unique ID.
-     * Uses Android SSAID (Settings.Secure.ANDROID_ID) prefixed with manufacturer
-     * so the backend can distinguish multiple resident phones.
-     * Falls back to a random UUID if SSAID is unavailable.
-     */
     @Suppress("HardwareIds")
-    fun getDeviceId(): String {
-        var id = prefs.getString(KEY_DEVICE_ID, null)
-        if (id == null) {
-            val ssaid = Settings.Secure.getString(
-                appContext.contentResolver,
-                Settings.Secure.ANDROID_ID
-            ) ?: java.util.UUID.randomUUID().toString().take(12)
-
-            val mfg = Build.MANUFACTURER.lowercase()
-                .replace(" ", "_")
-                .take(10)
-            id = "${mfg}_$ssaid"
-
-            prefs.edit().putString(KEY_DEVICE_ID, id).apply()
-            Log.i(TAG, "Generated device ID: $id")
-        }
-        return id
-    }
-
-    // -----------------------------------------------------------------------
-    // FCM token
-    // -----------------------------------------------------------------------
-
-    fun getStoredToken(): String? {
-        return prefs.getString(KEY_FCM_TOKEN, null)
-    }
-
-    fun saveToken(token: String) {
-        prefs.edit().putString(KEY_FCM_TOKEN, token).apply()
-    }
-
-    // -----------------------------------------------------------------------
-    // Phone number  (for SMS fallback)
-    // -----------------------------------------------------------------------
-
-    fun getStoredPhoneNumber(): String? {
-        return prefs.getString(KEY_PHONE_NUMBER, null)
-    }
-
-    fun savePhoneNumber(number: String) {
-        prefs.edit().putString(KEY_PHONE_NUMBER, number.trim()).apply()
-    }
-
-    // -----------------------------------------------------------------------
-    // Alert listeners
-    // -----------------------------------------------------------------------
-
-    fun getCurrentAlert(): AlertPayload? = currentActiveAlert
-
-    fun addAlertListener(listener: (AlertPayload) -> Unit) {
-        synchronized(alertListeners) {
-            alertListeners.add(listener)
-        }
-    }
-
-    fun removeAlertListener(listener: (AlertPayload) -> Unit) {
-        synchronized(alertListeners) {
-            alertListeners.remove(listener)
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Incoming alert processing
-    // -----------------------------------------------------------------------
-
-    /**
-     * Processes an incoming FCM data map into an AlertPayload.
-     * Evaluates flood thresholds and notifies listeners.
-     */
-    fun processIncomingData(data: Map<String, String>): AlertPayload {
-        val alertId = data["alert_id"] ?: "alert_${System.currentTimeMillis()}"
-        val waterLevel = data["level"]?.toDoubleOrNull() ?: 0.0
-        val levelCode = data["alert_level"] ?: data["status"]
-        val floodLevel = if (levelCode != null) FloodLevel.fromCode(levelCode)
-                         else FloodLevel.fromWaterLevel(waterLevel)
-        val title = data["title"] ?: "BayanAlert: ${floodLevel.title}"
-        val message = data["message"] ?: floodLevel.defaultAdvice
-        val serverTimestamp = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
-
-        val alert = AlertPayload(
-            alertId = alertId,
-            floodLevel = floodLevel,
-            waterLevelMeters = waterLevel,
-            title = title,
-            message = message,
-            serverTimestamp = serverTimestamp
-        )
-
-        currentActiveAlert = alert
-        prefs.edit().putString(KEY_LAST_ALERT_ID, alertId).apply()
-
-        Log.i(TAG, "Alert: ${alert.floodLevel.code} (${alert.waterLevelMeters}m) latency=${alert.deliveryLatencyMs}ms")
-
-        synchronized(alertListeners) {
-            alertListeners.forEach { listener ->
-                try {
-                    listener(alert)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error in alert listener: ${e.message}")
-                }
+    private val deviceId by lazy {
+        prefs.getString("device_id", null) ?: run {
+            val ssaid = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+                ?: UUID.randomUUID().toString()
+            "${Build.MANUFACTURER.lowercase().replace(" ", "_").take(10)}_$ssaid".also {
+                prefs.edit().putString("device_id", it).apply()
             }
         }
-
-        return alert
     }
 
-    // -----------------------------------------------------------------------
-    // Acknowledgement
-    // -----------------------------------------------------------------------
-
-    /**
-     * Dispatches ACK to the server. Stops the 15-second SMS countdown.
-     */
-    fun acknowledgeAlert(
-        alertId: String = currentActiveAlert?.alertId ?: "manual_${System.currentTimeMillis()}",
-        onResult: (AcknowledgementResult) -> Unit
-    ) {
-        val deviceId = getDeviceId()
-        val payload = AcknowledgementPayload(
-            alertId = alertId,
-            deviceId = deviceId,
-            status = "ACKNOWLEDGED_SAFE"
-        )
-
-        apiClient.sendAcknowledgement(payload) { success, msg ->
-            val result = AcknowledgementResult(
-                alertId = alertId,
-                isSuccess = success,
-                isOfflineLogged = !success,
-                message = if (success) "Acknowledged: $msg" else "Offline ACK recorded: $msg"
-            )
-            onResult(result)
+    fun serverUrl(): String = prefs.getString("server_url", DEFAULT_SERVER_URL)
+        ?.let { AlertApiClient.normalizeUrl(it) } ?: DEFAULT_SERVER_URL
+    @Synchronized
+    fun setServerUrl(url: String) {
+        if (url != serverUrl()) {
+            latestPush = null
+            resolutions.clear()
+            prefs.edit().putString("server_url", url)
+                .remove("last_alert_id").remove("last_push_sent_ms").apply()
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Token + phone registration
-    // -----------------------------------------------------------------------
+    fun phone(): String? = prefs.getString("phone_number", null)?.takeIf { it.isNotBlank() }
+    fun setPhone(phone: String) { prefs.edit().putString("phone_number", phone).apply() }
 
-    /**
-     * Registers the FCM token and optional phone number to the backend.
-     * Uses the device-unique ID so each physical phone gets its own DB row.
-     */
-    fun registerDeviceToken(
-        token: String,
-        phoneNumber: String? = getStoredPhoneNumber(),
-        onResult: (Boolean, String) -> Unit
-    ) {
-        saveToken(token)
-        val registration = DeviceRegistration(
-            token = token,
-            deviceId = getDeviceId(),
-            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
-            phoneNumber = phoneNumber
-        )
-        apiClient.registerToken(registration, onResult)
+    fun isSetupCompleted() = prefs.getBoolean("setup_completed", false)
+    fun getFullName() = prefs.getString("full_name", null)
+    fun getBarangay() = prefs.getString("barangay", null)
+
+    fun saveResidentProfile(name: String, barangay: String, phone: String) {
+        prefs.edit().putString("full_name", name).putString("barangay", barangay)
+            .putString("phone_number", phone).putBoolean("setup_completed", true).apply()
     }
 
-    // -----------------------------------------------------------------------
-    // Server polling
-    // -----------------------------------------------------------------------
-
-    /**
-     * Fetches the current server status.
-     * Used by the periodic polling timer in MainActivity to:
-     *   - Catch FCM pushes that failed delivery while the phone was offline
-     *   - Drive the live ACK countdown display
-     *   - Update the sensor node label
-     */
-    fun fetchServerStatus(onResult: (ServerStatus?) -> Unit) {
-        apiClient.fetchStatus(onResult)
+    fun fetchToken(result: (String?) -> Unit) {
+        if (FirebaseApp.getApps(context).none { it.name == FirebaseApp.DEFAULT_APP_NAME }) {
+            result(null)
+            return
+        }
+        FirebaseMessaging.getInstance().token.addOnCompleteListener {
+            result(if (it.isSuccessful) it.result else null)
+        }
     }
 
-    fun pingServer(onResult: (Boolean, String) -> Unit) {
-        apiClient.pingServer(onResult)
+    fun register(token: String, result: (String) -> Unit) = api.register(serverUrl(), deviceId, token, phone(), result)
+    fun status(url: String, result: (ServerStatus?) -> Unit) = api.fetchStatus(url, result)
+    private val resolutions = LinkedHashMap<String, AckOutcome>()
+
+    @Synchronized fun resolution(id: String) = resolutions[id]
+
+    fun acknowledge(id: String, result: (AckOutcome) -> Unit) = api.acknowledge(serverUrl(), id, deviceId) { outcome ->
+        if (outcome in setOf(AckOutcome.CONFIRMED, AckOutcome.EXPIRED, AckOutcome.NOT_FOUND)) {
+            synchronized(this) {
+                resolutions[id] = outcome
+                if (resolutions.size > 32) resolutions.remove(resolutions.keys.first())
+            }
+        }
+        result(outcome)
+    }
+
+    @Synchronized
+    fun acceptPush(alert: AlertPayload, event: String): Boolean {
+        if (prefs.getString("last_alert_id", null) == alert.alertId) return false
+        val lastSent = prefs.getLong("last_push_sent_ms", 0L)
+        if (alert.serverTimestampMs in 1 until lastSent || resolutions.containsKey(alert.alertId)) return false
+        latestPush = alert
+        prefs.edit().putString("last_alert_id", alert.alertId)
+            .putLong("last_push_sent_ms", maxOf(lastSent, alert.serverTimestampMs)).apply()
+        LabEvents.record(event, alert.alertId, "server_sent_ms=${alert.serverTimestampMs}", alert.receivedAtMs)
+        listeners.forEach { it(alert) }
+        return true
+    }
+
+    fun clearPush(alertId: String) {
+        synchronized(this) {
+            if (latestPush?.alertId == alertId) latestPush = null
+        }
     }
 }

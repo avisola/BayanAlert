@@ -1,243 +1,135 @@
 package com.example.myapplication.core
 
-import android.util.Log
+import android.os.SystemClock
+import com.example.myapplication.BuildConfig
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import kotlin.concurrent.thread
 
-/**
- * Handles all network transmissions between the resident Android app and the alert server.
- *
- * Authentication
- * --------------
- * The backend requires X-API-Key on sensor-facing endpoints (/api/ack).
- * The key must match BAYAN_SENSOR_API_KEY in the server's config.py.
- * Change SENSOR_API_KEY here if you rotate the server key.
- */
-class AlertApiClient(
-    private var baseUrl: String = "http://10.0.2.2:5000"
-) {
-
+class AlertApiClient {
     companion object {
-        private const val TAG = "AlertApiClient"
-        private const val TIMEOUT_MS = 5000
-
-        /**
-         * Must match BAYAN_SENSOR_API_KEY in server/config.py.
-         * Default value: "bayan-sensor-key-2026"
-         */
-        const val SENSOR_API_KEY = "bayan-sensor-key-2026"
-    }
-
-    fun setBaseUrl(url: String) {
-        baseUrl = url.trim().removeSuffix("/")
-    }
-
-    fun getBaseUrl(): String = baseUrl
-
-    // -----------------------------------------------------------------------
-    // ACK  — requires X-API-Key (SENSOR key)
-    // -----------------------------------------------------------------------
-
-    /**
-     * Sends resident acknowledgement (ACK) to the backend.
-     * Prevents the 15-second SMS fallback countdown from firing.
-     *
-     * Requires X-API-Key header — fixed in this version.
-     */
-    fun sendAcknowledgement(
-        payload: AcknowledgementPayload,
-        onComplete: (Boolean, String) -> Unit
-    ) {
-        thread {
-            try {
-                val url = URL("$baseUrl/api/ack")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("X-API-Key", SENSOR_API_KEY)   // ← auth header
-                    connectTimeout = TIMEOUT_MS
-                    readTimeout = TIMEOUT_MS
-                    doOutput = true
-                }
-
-                val body = JSONObject().apply {
-                    put("alert_id",  payload.alertId)
-                    put("device_id", payload.deviceId)
-                    put("status",    payload.status)
-                    put("timestamp", payload.timestamp)
-                }
-
-                OutputStreamWriter(conn.outputStream).use { writer ->
-                    writer.write(body.toString())
-                    writer.flush()
-                }
-
-                val responseCode = conn.responseCode
-                conn.disconnect()
-
-                if (responseCode in 200..299) {
-                    Log.i(TAG, "ACK confirmed by server for alert ${payload.alertId}")
-                    onComplete(true, "ACK confirmed by server (HTTP $responseCode)")
-                } else {
-                    Log.w(TAG, "Server responded HTTP $responseCode to ACK")
-                    onComplete(false, "Server error (HTTP $responseCode)")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "ACK network error: ${e.message}")
-                onComplete(false, "Network error: ${e.localizedMessage ?: "Server unreachable"}")
+        fun normalizeUrl(value: String): String? {
+            val input = value.trim()
+            val candidate = if ("://" in input) input else "http://$input"
+            val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+            return candidate.trimEnd('/').takeIf {
+                uri.scheme in setOf("http", "https") && uri.host != null &&
+                    uri.userInfo == null && uri.query == null && uri.fragment == null &&
+                    uri.port in -1..65535 && uri.port != 0
             }
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Token registration  — public, no auth required
-    // -----------------------------------------------------------------------
-
-    /**
-     * Registers or refreshes the resident's FCM token with the alert server.
-     * Now also sends phone_number so the backend can reach residents via SMS
-     * fallback when FCM cannot deliver (data off / app killed).
-     */
-    fun registerToken(
-        registration: DeviceRegistration,
-        onComplete: (Boolean, String) -> Unit
-    ) {
-        thread {
-            try {
-                val url = URL("$baseUrl/api/register_token")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json")
-                    connectTimeout = TIMEOUT_MS
-                    readTimeout = TIMEOUT_MS
-                    doOutput = true
-                }
-
-                val body = JSONObject().apply {
-                    put("token",        registration.token)
-                    put("device_id",    registration.deviceId)
-                    put("device_model", registration.deviceModel)
-                    put("timestamp",    registration.timestamp)
-                    // phone_number is optional — omit key entirely if null so the
-                    // server doesn't overwrite an existing stored number with blank
-                    registration.phoneNumber
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { put("phone_number", it) }
-                }
-
-                OutputStreamWriter(conn.outputStream).use { writer ->
-                    writer.write(body.toString())
-                    writer.flush()
-                }
-
-                val responseCode = conn.responseCode
-                conn.disconnect()
-
-                if (responseCode in 200..299) {
-                    onComplete(true, "Token registered (HTTP $responseCode)")
-                } else {
-                    onComplete(false, "Registration error (HTTP $responseCode)")
-                }
-            } catch (e: Exception) {
-                onComplete(false, "Offline / unverified (${e.localizedMessage})")
+    private fun request(
+        baseUrl: String,
+        path: String,
+        body: JSONObject? = null,
+        key: String? = null,
+        onSent: () -> Unit = {}
+    ): Pair<Int, JSONObject> {
+        val connection = URI(baseUrl + path).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 3000
+            connection.readTimeout = 3000
+            connection.instanceFollowRedirects = false
+            if (body != null) {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                key?.let { connection.setRequestProperty("X-API-Key", it) }
+                onSent()
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            return code to (runCatching { JSONObject(raw.orEmpty()) }.getOrNull() ?: JSONObject())
+        } finally {
+            connection.disconnect()
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Status polling  — public, no auth required
-    // -----------------------------------------------------------------------
-
-    /**
-     * Fetches the current server status snapshot from GET /api/status.
-     * Used for periodic polling so the app can:
-     *   - Catch FCM pushes that were missed while the device was offline
-     *   - Display the live ACK countdown (timer_remaining from the server)
-     *   - Update the sensor node label (last_node_id)
-     *
-     * Calls onComplete on the calling thread (wrap in mainHandler.post for UI).
-     */
-    fun fetchStatus(onComplete: (ServerStatus?) -> Unit) {
+    fun acknowledge(baseUrl: String, alertId: String, deviceId: String, result: (AckOutcome) -> Unit) {
         thread {
-            try {
-                val url = URL("$baseUrl/api/status")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 3000
-                    readTimeout = 3000
+            val body = JSONObject()
+                .put("alert_id", alertId)
+                .put("device_id", deviceId)
+                .put("timestamp", System.currentTimeMillis())
+            val outcome = runCatching {
+                val (code, json) = request(baseUrl, "/api/ack", body, BuildConfig.BAYAN_ACK_API_KEY) {
+                    LabEvents.record("ack_sent", alertId)
                 }
-
-                if (conn.responseCode != 200) {
-                    conn.disconnect()
-                    onComplete(null)
-                    return@thread
+                when (code) {
+                    200 -> if (json.optString("status") in setOf("ack_confirmed", "already_acknowledged")) {
+                        AckOutcome.CONFIRMED
+                    } else AckOutcome.FAILED
+                    401 -> AckOutcome.UNAUTHORIZED
+                    404 -> AckOutcome.NOT_FOUND
+                    409 -> AckOutcome.EXPIRED
+                    else -> AckOutcome.FAILED
                 }
+            }.getOrDefault(AckOutcome.FAILED)
+            LabEvents.record("ack_result", alertId, "outcome=${outcome.name}")
+            result(outcome)
+        }
+    }
 
-                val text = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                conn.disconnect()
+    fun register(baseUrl: String, deviceId: String, token: String, phone: String?, result: (String) -> Unit) {
+        thread {
+            val body = JSONObject().put("device_id", deviceId).put("token", token)
+            phone?.let { body.put("phone_number", it) }
+            val message = runCatching {
+                val (code, json) = request(baseUrl, "/api/register_token", body)
+                when {
+                    code == 200 && json.optString("status") == "registered" ->
+                        if (phone != null && json.optString("sms_fallback") == "enabled") {
+                            "Token registered. SMS phone saved."
+                        } else "Token registered. No SMS phone number sent."
+                    code == 400 -> "Registration rejected. Check the phone number and try again."
+                    else -> "Registration failed (HTTP $code)."
+                }
+            }.getOrDefault("Could not reach the server. Try registering again.")
+            result(message)
+        }
+    }
 
-                val json = JSONObject(text)
-                val alertJson = json.optJSONObject("active_alert")
-
-                val activeAlert: ActiveAlertStatus? = alertJson?.let {
+    fun fetchStatus(baseUrl: String, result: (ServerStatus?) -> Unit) {
+        thread {
+            val status = runCatching {
+                val (code, json) = request(baseUrl, "/api/status")
+                if (code != 200 || !json.has("current_level")) return@runCatching null
+                val alert = json.optJSONObject("active_alert")?.let {
                     ActiveAlertStatus(
-                        alertId          = it.optString("alert_id"),
-                        status           = it.optString("status"),
-                        level            = it.optDouble("level", 0.0),
-                        message          = it.optString("message"),
-                        triggeredAt      = it.optString("triggered_at"),
-                        acknowledged     = it.optBoolean("acknowledged", false),
-                        ackTime          = it.optString("ack_time").takeIf { s -> s.isNotEmpty() },
-                        smsFallbackFired = it.optBoolean("sms_fallback_fired", false),
-                        timerRemaining   = it.optInt("timer_remaining", 0)
+                        alertId = it.getString("alert_id"),
+                        status = it.getString("status"),
+                        level = it.getDouble("level"),
+                        message = it.getString("message"),
+                        acknowledged = it.optBoolean("acknowledged"),
+                        smsFallbackFired = it.optBoolean("sms_fallback_fired"),
+                        deadlineElapsedMs = SystemClock.elapsedRealtime() +
+                            it.optInt("timer_remaining").coerceAtLeast(0) * 1000L
                     )
                 }
-
-                val status = ServerStatus(
-                    currentLevel       = json.optDouble("current_level", 0.0),
-                    lastNodeId         = json.optString("last_node_id", "unknown"),
-                    lastSensorUpdate   = json.optString("last_sensor_update").takeIf { it.isNotEmpty() },
-                    currentStatus      = json.optString("current_status", "NORMAL"),
-                    activeAlert        = activeAlert,
-                    deviceCount        = json.optInt("device_count", 0),
-                    smsFallbackCount   = json.optInt("sms_fallback_count", 0),
-                    mqttConnected      = json.optBoolean("mqtt_connected", false)
+                val history = json.optJSONArray("history")
+                val recent = if (history == null) emptyList() else
+                    (history.length() - 1 downTo 0).mapNotNull { index ->
+                        val item = history.optJSONObject(index) ?: return@mapNotNull null
+                        val level = FloodLevel.fromCode(item.optString("status"))
+                        if (!level.isEmergency) return@mapNotNull null
+                        AlertHistoryItem(level, "${item.optDouble("level")} m", item.optString("timestamp"))
+                    }.take(5)
+                ServerStatus(
+                    json.getDouble("current_level"),
+                    json.optString("last_node_id", "unknown"),
+                    json.optString("current_status", "NORMAL"),
+                    alert,
+                    json.optBoolean("mqtt_connected"),
+                    recent,
+                    if (json.isNull("last_sensor_update")) null else json.optString("last_sensor_update")
                 )
-
-                onComplete(status)
-
-            } catch (e: Exception) {
-                Log.w(TAG, "Status poll failed: ${e.message}")
-                onComplete(null)
-            }
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Connectivity check
-    // -----------------------------------------------------------------------
-
-    /**
-     * Tests connectivity to the backend alert service.
-     * Returns the parsed ServerStatus so the UI can display server details.
-     */
-    fun pingServer(onComplete: (Boolean, String) -> Unit) {
-        fetchStatus { status ->
-            if (status != null) {
-                onComplete(
-                    true,
-                    "Online | level=${status.currentLevel}m | " +
-                    "status=${status.currentStatus} | " +
-                    "devices=${status.deviceCount}"
-                )
-            } else {
-                onComplete(false, "Server unreachable")
-            }
+            }.getOrNull()
+            result(status)
         }
     }
 }
