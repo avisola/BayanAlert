@@ -32,3 +32,5 @@ __pycache__/
 !/server/logs/.gitkeep
 
 app/build/
+
+app/build/
