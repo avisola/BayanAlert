@@ -36,7 +36,7 @@
     <string name="ack_card_title">Resident Acknowledgement</string>
     <string name="ack_card_subtitle">Confirm receipt within 15s to prevent SMS fallback broadcast</string>
     <string name="btn_i_am_safe">I am safe</string>
-    <string name="btn_i_need_rescue">I need rescue</string>
+    <string name="btn_i_need_rescue">My Location Needs Help</string>
     <string name="recent_alerts_title">Recent Alerts</string>
     <string name="recent_alerts_empty">No flood alerts recorded yet</string>
 
@@ -47,7 +47,7 @@
     <!-- Server & Demo Settings Sheet -->
     <string name="settings_sheet_title">Connection &amp; Demo Tools</string>
     <string name="settings_server_label">Alert Server URL</string>
-    <string name="settings_server_hint">http://10.0.2.2:5000</string>
+    <string name="settings_server_hint">https://bantaybayan.onrender.com</string>
     <string name="settings_test_ping">Test Ping</string>
     <string name="settings_sync_token">Sync Token</string>
     <string name="settings_edit_details">Edit Resident Details</string>

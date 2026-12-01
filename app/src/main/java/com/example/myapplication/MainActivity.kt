@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -95,11 +96,10 @@ open class MainActivity : AppCompatActivity(), ServerSettingsBottomSheet.Listene
         }
         FloodNotifications.createChannel(this)
         ackButton().setOnClickListener { acknowledge() }
+        rescueButton().setOnClickListener { requestHelp() }
         if (emergencyScreen) {
-            findViewById<View>(R.id.btnEmergencyRescue).visibility = View.GONE
             findViewById<View>(R.id.tvEmergencyDismiss).setOnClickListener { finish() }
         } else {
-            findViewById<View>(R.id.btnNeedRescue).visibility = View.GONE
             findViewById<View>(R.id.btnOpenSettings).setOnClickListener {
                 ServerSettingsBottomSheet().show(supportFragmentManager, "server_settings")
             }
@@ -235,6 +235,28 @@ open class MainActivity : AppCompatActivity(), ServerSettingsBottomSheet.Listene
     private fun ackButton() = findViewById<MaterialButton>(
         if (emergencyScreen) R.id.btnEmergencySafe else R.id.btnIamSafe
     )
+
+    private fun rescueButton() = findViewById<MaterialButton>(
+        if (emergencyScreen) R.id.btnEmergencyRescue else R.id.btnNeedRescue
+    )
+
+    private fun requestHelp() {
+        val button = rescueButton()
+        if (!button.isEnabled) return
+        button.isEnabled = false
+        val status = findViewById<TextView>(if (emergencyScreen) R.id.tvEmergencySmsNotice else R.id.tvAckStatus)
+        status.visibility = View.VISIBLE
+        status.text = "Sending help request for ${manager.getBarangay() ?: "your location"}…"
+        manager.requestHelp { _, message ->
+            main.post {
+                if (isDestroyed) return@post
+                button.isEnabled = true
+                status.visibility = View.VISIBLE
+                status.text = message
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     private fun renderAck() {
         val alert = state.alert

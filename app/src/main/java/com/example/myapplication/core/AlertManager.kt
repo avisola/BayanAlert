@@ -10,7 +10,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 class AlertManager private constructor(private val context: Context) {
     companion object {
-        const val DEFAULT_SERVER_URL = "http://10.0.2.2:5000"
+        const val DEFAULT_SERVER_URL = "https://bantaybayan.onrender.com"
         @Volatile private var instance: AlertManager? = null
 
         fun getInstance(context: Context): AlertManager = instance ?: synchronized(this) {
@@ -71,6 +71,14 @@ class AlertManager private constructor(private val context: Context) {
     }
 
     fun register(token: String, result: (String) -> Unit) = api.register(serverUrl(), deviceId, token, phone(), result)
+    fun requestHelp(result: (Boolean, String) -> Unit) = api.requestHelp(
+        serverUrl(),
+        deviceId,
+        getFullName()?.takeIf { it.isNotBlank() } ?: "Resident",
+        getBarangay()?.takeIf { it.isNotBlank() } ?: "Pallocan West",
+        phone(),
+        result
+    )
     fun status(url: String, result: (ServerStatus?) -> Unit) = api.fetchStatus(url, result)
     private val resolutions = LinkedHashMap<String, AckOutcome>()
 

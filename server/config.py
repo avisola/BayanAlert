@@ -60,6 +60,12 @@ THRESHOLD_LEVEL_3 = float(os.environ.get("THRESHOLD_L3", "1.5"))
 ACK_TIMEOUT_SECS = int(os.environ.get("ACK_TIMEOUT", "15"))
 ALERT_COOLDOWN_SECS = int(os.environ.get("ALERT_COOLDOWN", "30"))
 
+OPEN_METEO_ENABLED = enabled("OPEN_METEO_ENABLED", False)
+OPEN_METEO_LAT = float(os.environ.get("OPEN_METEO_LAT", "13.7565"))
+OPEN_METEO_LON = float(os.environ.get("OPEN_METEO_LON", "121.0583"))
+OPEN_METEO_INTERVAL_SECS = float(os.environ.get("OPEN_METEO_INTERVAL_SECS", "120"))
+OPEN_METEO_NODE_ID = os.environ.get("OPEN_METEO_NODE_ID", "open_meteo_batangas")
+
 
 def validate():
     thresholds = (THRESHOLD_LEVEL_1, THRESHOLD_LEVEL_2, THRESHOLD_LEVEL_3)
@@ -69,6 +75,8 @@ def validate():
         raise ValueError("ACK_TIMEOUT must be positive and ALERT_COOLDOWN must be nonnegative")
     if any(not 0 < timeout < math.inf for timeout in (FCM_TIMEOUT_SECS, SMS_TIMEOUT_SECS)):
         raise ValueError("Provider HTTP timeouts must be positive and finite")
+    if not (math.isfinite(OPEN_METEO_LAT) and math.isfinite(OPEN_METEO_LON) and 0 < OPEN_METEO_INTERVAL_SECS < math.inf):
+        raise ValueError("Open-Meteo coordinates and interval must be positive/finite")
     if MODE not in ("mock", "broker", "live"):
         raise ValueError("BAYAN_MODE must be mock, broker or live")
     if SMS_PROVIDER not in ("mock", "android_gateway", "semaphore"):

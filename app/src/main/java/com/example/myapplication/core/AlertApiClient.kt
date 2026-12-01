@@ -94,6 +94,34 @@ class AlertApiClient {
         }
     }
 
+    fun requestHelp(
+        baseUrl: String,
+        deviceId: String,
+        fullName: String,
+        barangay: String,
+        phone: String?,
+        result: (Boolean, String) -> Unit
+    ) {
+        thread {
+            val body = JSONObject()
+                .put("device_id", deviceId)
+                .put("full_name", fullName)
+                .put("barangay", barangay)
+                .put("timestamp", System.currentTimeMillis())
+            phone?.let { body.put("phone_number", it) }
+            val outcome = runCatching {
+                val (code, json) = request(baseUrl, "/api/help", body)
+                when (code) {
+                    200 -> true to (json.optString("message").takeIf { it.isNotBlank() }
+                        ?: "Help request sent for $barangay.")
+                    404 -> false to "Help endpoint not available on server (HTTP 404)."
+                    else -> false to "Help request failed (HTTP $code)."
+                }
+            }.getOrElse { false to "Could not reach the server to send help request." }
+            result(outcome.first, outcome.second)
+        }
+    }
+
     fun fetchStatus(baseUrl: String, result: (ServerStatus?) -> Unit) {
         thread {
             val status = runCatching {

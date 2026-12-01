@@ -265,13 +265,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:orientation="horizontal">
+                    android:orientation="vertical">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnIamSafe"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="46dp"
-                        android:layout_weight="1"
                         android:backgroundTint="@color/btn_safe_green"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
@@ -284,10 +283,9 @@
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnNeedRescue"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="46dp"
-                        android:layout_marginStart="14dp"
-                        android:layout_weight="1"
+                        android:layout_marginTop="10dp"
                         android:backgroundTint="@color/btn_rescue_red"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
@@ -307,7 +305,7 @@
                     android:gravity="center"
                     android:textColor="@color/text_muted"
                     android:textSize="11.5sp"
-                    android:visibility="gone" />
+                    android:visibility="visible" />
             </LinearLayout>
 
             <!-- Card 3: Recent Alerts -->

@@ -16,12 +16,14 @@ import fcm_dispatcher
 from alert_engine import AlertEngine, classify
 from broker_audit import BrokerAudit
 from mqtt_subscriber import MqttSubscriber
+from weather_poller import WeatherPoller
 
 log = logging.getLogger("BayanAlert")
 POST_ROUTES = {
     "/api/sensor_reading": ("_handle_sensor_reading", config.SENSOR_API_KEY),
     "/api/register_token": ("_handle_register_token", None),
     "/api/ack": ("_handle_ack", config.ACK_API_KEY),
+    "/api/help": ("_handle_help", None),
     "/api/trigger_alert": ("_handle_trigger", config.ADMIN_API_KEY),
 }
 
@@ -144,6 +146,23 @@ class AlertRequestHandler(http.server.BaseHTTPRequestHandler):
         status, code = self.server.engine.acknowledge(alert_id, device_id, body.get("timestamp"))
         self._respond(code, {"status": status})
 
+    def _handle_help(self, body, received_ns):
+        device_id = text_field(body, "device_id", "resident_device", 256)
+        full_name = text_field(body, "full_name", "Resident", 128)
+        barangay = text_field(body, "barangay", "Pallocan West", 128)
+        phone_number = text_field(body, "phone_number", "", 32)
+        if phone_number:
+            phone_number = re.sub(r"[ ().-]", "", phone_number)
+            if not re.fullmatch(r"\+?[0-9]{7,15}", phone_number):
+                raise ValueError("Invalid phone number")
+        requested_at = db_store.add_help_request(device_id, full_name, barangay, phone_number or None)
+        log.warning("[HELP REQUEST] %s at %s (phone=%s device=%s)", full_name, barangay, phone_number or "(none)", device_id)
+        self._respond(200, {
+            "status": "help_requested",
+            "requested_at": requested_at,
+            "message": f"Help request sent for {barangay}.",
+        })
+
     def _handle_simulate(self, path):
         levels = {"normal": 0.25, "1": 0.65, "2": 1.20, "3": 1.85}
         level = levels.get(path.rsplit("/", 1)[-1])
@@ -240,6 +259,17 @@ class AlertRequestHandler(http.server.BaseHTTPRequestHandler):
             for s in sms_log
         ) or "<tr><td colspan='6' style='color:#64748b;text-align:center'>No SMS sent yet.</td></tr>"
 
+        help_rows = "".join(
+            f"<tr>"
+            f"<td>{escape(r['requested_at'])}</td>"
+            f"<td><b>{escape(r['barangay'])}</b></td>"
+            f"<td>{escape(r['full_name'])}</td>"
+            f"<td>{escape(mask_recipient(r['phone_number']) if r['phone_number'] else '(none)')}</td>"
+            f"<td style='font-size:11px'>{escape(r['device_id'])}</td>"
+            f"</tr>"
+            for r in db_store.get_help_requests(20)
+        ) or "<tr><td colspan='5' style='color:#64748b;text-align:center'>No help requests yet.</td></tr>"
+
         # --- MQTT badge ---
         mqtt_badge = (
             "<span style='color:#2E7D32;font-weight:bold'>&#128994; MQTT Connected</span>"
@@ -317,6 +347,15 @@ class AlertRequestHandler(http.server.BaseHTTPRequestHandler):
     <p id="simulation-result" role="status"></p>
   </div>
 
+  <!-- Help requests -->
+  <div class="card">
+    <h3 style="margin-top:0">Resident Help Requests</h3>
+    <table>
+      <tr><th>Time</th><th>Location / Barangay</th><th>Resident</th><th>Phone</th><th>Device</th></tr>
+      {help_rows}
+    </table>
+  </div>
+
   <!-- SMS log -->
   <div class="card">
     <h3 style="margin-top:0">SMS Gateway Fallback Log</h3>
@@ -389,18 +428,23 @@ def run_server():
     engine = AlertEngine()
     mqtt = MqttSubscriber(engine)
     audit = BrokerAudit() if config.MQTT_ENABLED and config.MQTT_PASSWORD else None
+    weather = WeatherPoller(engine) if config.OPEN_METEO_ENABLED else None
     with AlertHttpServer((config.HOST, config.PORT), engine, mqtt) as httpd:
         try:
             engine.restore()
             mqtt.start()
             if audit:
                 audit.start()
+            if weather:
+                weather.start()
             log.info("HTTP on %s:%d | mode=%s | FCM=%s | SMS=%s",
                      config.HOST, httpd.server_port, config.MODE, fcm_dispatcher.provider(), config.SMS_PROVIDER)
             httpd.serve_forever()
         except KeyboardInterrupt:
             log.info("Server stopped")
         finally:
+            if weather:
+                weather.stop()
             mqtt.stop()
             if audit and audit.thread.ident is not None:
                 audit.stop()

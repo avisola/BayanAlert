@@ -149,6 +149,14 @@ def init_db():
             current_status TEXT NOT NULL,
             alert_id TEXT
         );
+        CREATE TABLE IF NOT EXISTS help_requests (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            requested_at TEXT    NOT NULL,
+            device_id    TEXT    NOT NULL,
+            full_name    TEXT    NOT NULL,
+            barangay     TEXT    NOT NULL,
+            phone_number TEXT
+        );
         CREATE TABLE IF NOT EXISTS broker_log_cursor (
             path TEXT PRIMARY KEY,
             file_identity TEXT NOT NULL,
@@ -291,3 +299,22 @@ def log_sms(alert_id, level, water_height, recipient, message_text, result):
         event(db, "sms_result", at_ns=now, alert_id=alert_id, **result)
         db.execute("UPDATE sms_outbox SET state=? WHERE alert_id=? AND recipient=?",
                    ("accepted" if result["success"] else "failed", alert_id, recipient))
+
+
+def add_help_request(device_id, full_name, barangay, phone_number=None):
+    now = time.time_ns()
+    requested_at = display_time(now)
+    with write() as db:
+        db.execute(
+            "INSERT INTO help_requests (requested_at, device_id, full_name, barangay, phone_number) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (requested_at, device_id, full_name, barangay, phone_number or ""),
+        )
+        event(db, "help_requested", at_ns=now, device_id=device_id, barangay=barangay)
+    return requested_at
+
+
+def get_help_requests(limit=20):
+    with read() as db:
+        rows = db.execute("SELECT * FROM help_requests ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(row) for row in rows]
