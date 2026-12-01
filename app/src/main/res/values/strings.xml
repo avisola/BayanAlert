@@ -1,0 +1,55 @@
+<resources>
+    <string name="app_name">BayanAlert</string>
+    <string name="city_subtitle">Batangas City</string>
+    <string name="setup_kicker">First-time setup</string>
+
+    <!-- Setup Screen -->
+    <string name="setup_details_title">Your details</string>
+    <string name="setup_details_subtitle">Number is only used for SMS backup alert</string>
+    <string name="label_full_name">Full Name</string>
+    <string name="hint_full_name">Juan Dela Cruz</string>
+    <string name="label_barangay">Barangay</string>
+    <string name="hint_barangay">Pallocan West</string>
+    <string name="label_mobile_number">Mobile Number</string>
+    <string name="hint_mobile_number">09171234821</string>
+    <string name="setup_permissions_title">Permissions</string>
+    <string name="permission_notifications">Notifications</string>
+    <string name="permission_allowed">Allowed</string>
+    <string name="permission_allow">Allow</string>
+    <string name="permission_battery">Battery optimization</string>
+    <string name="permission_battery_subtitle">Exempt the app so alerts arrive on time</string>
+    <string name="permission_open">Open</string>
+    <string name="permission_exempted">Exempted</string>
+    <string name="btn_save_continue">Continue</string>
+
+    <!-- Main Dashboard -->
+    <string name="default_node_label">Node: Pallocan West (Sensor Node 1)</string>
+    <string name="default_water_level">0.25 m</string>
+    <string name="default_status_title">Normal</string>
+    <string name="default_status_message">Water level is within safe limits</string>
+    <string name="default_updated_time">Updated just now</string>
+    <string name="seg_normal">Normal</string>
+    <string name="seg_lvl_1">Lvl 1</string>
+    <string name="seg_lvl_2">Lvl 2</string>
+    <string name="seg_lvl_3">Lvl 3</string>
+
+    <string name="ack_card_title">Resident Acknowledgement</string>
+    <string name="ack_card_subtitle">Confirm receipt within 15s to prevent SMS fallback broadcast</string>
+    <string name="btn_i_am_safe">I am safe</string>
+    <string name="btn_i_need_rescue">I need rescue</string>
+    <string name="recent_alerts_title">Recent Alerts</string>
+    <string name="recent_alerts_empty">No flood alerts recorded yet</string>
+
+    <!-- Full-Screen Emergency Alert -->
+    <string name="alert_received_prefix">Alert received %s</string>
+    <string name="alert_sms_warning_format">No confirmation? An SMS will be sent to your registered number\n%s.</string>
+
+    <!-- Server & Demo Settings Sheet -->
+    <string name="settings_sheet_title">Connection &amp; Demo Tools</string>
+    <string name="settings_server_label">Alert Server URL</string>
+    <string name="settings_server_hint">http://10.0.2.2:5000</string>
+    <string name="settings_test_ping">Test Ping</string>
+    <string name="settings_sync_token">Sync Token</string>
+    <string name="settings_edit_details">Edit Resident Details</string>
+    <string name="settings_demo_title">Local Threshold Test (Demo Mode)</string>
+</resources>

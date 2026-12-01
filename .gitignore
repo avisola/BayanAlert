@@ -1,0 +1,34 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Firebase - never commit this, it contains secret keys
+google-services.json
+
+# Keystore files
+*.keystore
+*.jks
+# Python backend runtime artifacts
+__pycache__/
+/server/*.db
+/server/*.db-*
+/server/serviceAccountKey.json
+/server/mosquitto/passwords
+/server/mosquitto/certs/
+/server/mosquitto/mosquitto.db*
+/server/logs/*
+!/server/logs/.gitkeep
+
+app/build/

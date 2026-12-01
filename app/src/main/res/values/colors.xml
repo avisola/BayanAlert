@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Brand Header & Surfaces -->
+    <color name="bayan_header_blue">#3EA3DC</color>
+    <color name="bayan_header_blue_dark">#2E8CC2</color>
+    <color name="bayan_surface_white">#FFFFFF</color>
+    <color name="bayan_card_gray">#EAEAEA</color>
+    <color name="bayan_input_border">#8E8E8E</color>
+
+    <!-- Text Colors -->
+    <color name="text_primary">#1A1A1A</color>
+    <color name="text_secondary">#333333</color>
+    <color name="text_muted">#666666</color>
+
+    <!-- Flood Severity Colors -->
+    <color name="level_normal">#52A634</color>
+    <color name="level_advisory">#F58216</color>
+    <color name="level_warning">#DC4E07</color>
+    <color name="level_critical">#C42424</color>
+
+    <!-- Action Button Colors -->
+    <color name="btn_safe_green">#529E38</color>
+    <color name="btn_rescue_red">#C42828</color>
+    <color name="permission_allowed_green">#54A23A</color>
+    <color name="alert_callout_bg">#2E000000</color>
+</resources>
